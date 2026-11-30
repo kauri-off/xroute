@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import android.app.Application
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -24,7 +25,8 @@ internal class EditorModel(application: Application) : AndroidViewModel(applicat
     var fitRequest by mutableIntStateOf(0)
     var names by mutableStateOf(store.titles())
         private set
-    private var revision = 0L
+    private var directionsRevision = 0L
+    private var directionsJob: Job? = null
 
     var state by mutableStateOf<PlaybackState?>(null)
         private set
@@ -42,10 +44,10 @@ internal class EditorModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun edit(next: Draft) {
+        if (next.points != draft.points || next.waypoints != draft.waypoints) cancelDirections()
         draft = next
-        revision++
         preview = false
-        message = ""
+        if (!routing) message = ""
     }
 
     fun tap(point: Route.Point) {
@@ -93,27 +95,46 @@ internal class EditorModel(application: Application) : AndroidViewModel(applicat
         fitRequest++
     }
 
-    fun buildWalkingRoute() {
+    private fun cancelDirections() {
+        directionsRevision++
+        directionsJob?.cancel()
+        directionsJob = null
+        routing = false
+    }
+
+    fun buildWalkingRoute() = buildWalkingRoute { points ->
+        withContext(Dispatchers.IO) { WalkingDirections.fetch(points) }
+    }
+
+    internal fun buildWalkingRoute(fetch: suspend (List<Route.Point>) -> List<Route.Point>) {
         if (routing || draft.points.size !in 2..WalkingDirections.MAX_WAYPOINTS) return
-        val request = revision
+        val request = ++directionsRevision
         val old = draft
         routing = true
         message = "Строим пешеходный путь…"
-        viewModelScope.launch {
+        directionsJob = viewModelScope.launch {
             try {
-                val points = withContext(Dispatchers.IO) {
-                    WalkingDirections.fetch(old.points).also { Route(it, 1.0, Route.Profile.LINEAR) }
-                }
-                if (revision == request) {
-                    replacePath(old.copy(points = points, selected = 0, waypoints = old.points, waypointSelection = old.selected))
+                val points = fetch(old.points)
+                Route(points, 1.0, Route.Profile.LINEAR)
+                if (directionsRevision == request) {
+                    directionsJob = null
+                    replacePath(draft.copy(
+                        points = points,
+                        selected = 0,
+                        waypoints = old.waypoints.ifEmpty { old.points },
+                        waypointSelection = if (old.waypoints.isEmpty()) draft.selected else old.waypointSelection,
+                    ))
                     message = "Пешеходный путь добавлен"
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (revision == request) message = "Путь не построен: ${e.message.orEmpty()}"
+                if (directionsRevision == request) message = "Путь не построен: ${e.message.orEmpty()}"
             } finally {
-                routing = false
+                if (directionsRevision == request) {
+                    routing = false
+                    directionsJob = null
+                }
             }
         }
     }
