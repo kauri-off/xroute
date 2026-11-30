@@ -11,6 +11,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -72,10 +73,7 @@ public class PlaybackControllerTest {
             var published = await(PlaybackState.Phase.PUBLISHED).session();
             assertNotNull(published);
             readFails.set(true);
-            PlaybackState unreadable;
-            do {
-                unreadable = await(PlaybackState.Phase.PUBLISHED);
-            } while (unreadable.scopeKnown());
+            await(state -> state.phase() == PlaybackState.Phase.PUBLISHED && !state.scopeKnown());
             assertNotNull(framework.published());
 
             scope.set(List.of());
@@ -86,9 +84,7 @@ public class PlaybackControllerTest {
             assertNull(framework.published());
 
             scope.set(List.of(TestFramework.TRACKER));
-            var restored = await(PlaybackState.Phase.IDLE);
-            if (restored.targets().isEmpty()) restored = await(PlaybackState.Phase.IDLE);
-            assertTrue(restored.canStart());
+            await(state -> state.phase() == PlaybackState.Phase.IDLE && state.canStart());
             assertNull(framework.published());
         } finally {
             instrumentation.runOnMainSync(controller::pause);
@@ -135,11 +131,15 @@ public class PlaybackControllerTest {
     }
 
     private PlaybackState await(PlaybackState.Phase phase) throws InterruptedException {
+        return await(state -> state.phase() == phase);
+    }
+
+    private PlaybackState await(Predicate<PlaybackState> predicate) throws InterruptedException {
         long deadline = SystemClock.elapsedRealtime() + 5000;
         while (true) {
             var current = changes.poll(Math.max(0, deadline - SystemClock.elapsedRealtime()), TimeUnit.MILLISECONDS);
-            assertNotNull("Expected " + phase, current);
-            if (current.phase() == phase) return current;
+            assertNotNull("Timed out waiting for playback state", current);
+            if (predicate.test(current)) return current;
         }
     }
 }
