@@ -42,12 +42,12 @@ final class FusedAdapterResults {
             filter = new AndroidLocationAdapter.GpsFilter(distance);
         }
 
-        Location map(Location original, PlaybackSource playback) {
+        Location map(Location original, PlaybackSource playback, PlaybackDelivery delivery) {
             if (original == null) return null;
-            Location replacement = playback == null ? null
-                    : playback.sample(provider(original), original.getTime(), original.getElapsedRealtimeNanos());
-            Location candidate = replacement == null ? original : replacement;
-            return filter.accept(candidate, replacement != null) ? candidate : null;
+            var replacement = playback == null ? null
+                    : playback.sampleForDelivery(provider(original), original.getTime(), original.getElapsedRealtimeNanos());
+            Location candidate = replacement == null ? original : replacement.location();
+            return filter.accept(candidate, replacement != null) ? delivery.accept(original, replacement) : null;
         }
     }
 }

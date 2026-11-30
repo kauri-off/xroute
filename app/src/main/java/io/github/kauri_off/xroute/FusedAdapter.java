@@ -170,11 +170,15 @@ final class FusedAdapter {
                 Binding binding = channel.subscriptions.get(subscriber);
                 Object payload = chain.getArg(0);
                 if (binding == null || payload == null) return chain.proceed();
-                Object replacement = rewriteDelivery(channel, payload, binding);
+                var delivery = new PlaybackDelivery();
+                Object replacement = rewriteDelivery(channel, payload, binding, delivery);
                 if (replacement == null) return null;
                 channel.dispatching.set(subscriber);
                 try {
-                    return replacement == payload ? chain.proceed() : chain.proceed(new Object[]{replacement});
+                    if (replacement == payload) return chain.proceed();
+                    Object result = chain.proceed(new Object[]{replacement});
+                    delivery.confirm(source);
+                    return result;
                 } finally {
                     if (previous == null) channel.dispatching.remove();
                     else channel.dispatching.set(previous);
@@ -187,14 +191,14 @@ final class FusedAdapter {
         }
     }
 
-    private Object rewriteDelivery(Channel channel, Object payload, Binding binding) {
+    private Object rewriteDelivery(Channel channel, Object payload, Binding binding, PlaybackDelivery delivery) {
         try {
             boolean precise = hasPrecisePermission(binding.context());
             if (channel == listener) {
-                return binding.delivery().map((Location) payload, precise ? source : null);
+                return binding.delivery().map((Location) payload, precise ? source : null, delivery);
             }
             PlaybackSource playback = precise ? source.snapshot() : null;
-            return results.map(payload, original -> binding.delivery().map(original, playback));
+            return results.map(payload, original -> binding.delivery().map(original, playback, delivery));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             return payload;
         }

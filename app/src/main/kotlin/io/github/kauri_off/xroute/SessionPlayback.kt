@@ -15,7 +15,6 @@ internal class SessionPlayback(
     private var previous: String? = null
     private var session: Session? = null
     private var readFailed = false
-    private var deliveredSession = 0L
     private var lastReceipt: DeliveryReceipt? = null
 
     @Synchronized
@@ -32,6 +31,7 @@ internal class SessionPlayback(
 
         previous = raw
         session = null
+        lastReceipt = null
         if (raw != null) {
             try {
                 session = Session.decode(raw).takeIf { it.target == packageName }
@@ -49,27 +49,38 @@ internal class SessionPlayback(
 
     override fun sampleForDelivery(provider: String): DeliveryFix? {
         val current = active() ?: return null
-        val fix = sample(current, provider, System.currentTimeMillis(), SystemClock.elapsedRealtimeNanos()) ?: return null
-        return DeliveryFix(fix, current.startMs)
+        return sampleForDelivery(current, provider, System.currentTimeMillis(), SystemClock.elapsedRealtimeNanos())
     }
+
+    override fun sampleForDelivery(provider: String, wallTimeMillis: Long, elapsedRealtimeNanos: Long): DeliveryFix? =
+        sampleForDelivery(active(), provider, wallTimeMillis, elapsedRealtimeNanos)
 
     @Synchronized
     override fun delivered(fix: DeliveryFix) {
-        if (session?.startMs == fix.sessionStartMs) {
-            deliveredSession = fix.sessionStartMs
-            lastReceipt = DeliveryReceipt(fix.location.time, SystemClock.elapsedRealtime())
+        if (active()?.startMs == fix.sessionStartMs) {
+            lastReceipt = DeliveryReceipt(maxOf(fix.fixWallTimeMs, fix.sessionStartMs), SystemClock.elapsedRealtime())
         }
     }
 
     @Synchronized
     override fun lastDelivery(sessionStartMs: Long): DeliveryReceipt? =
-        lastReceipt.takeIf { sessionStartMs == deliveredSession }
+        if (active()?.startMs == sessionStartMs) lastReceipt else null
 
     override fun snapshot(): PlaybackSource {
         val current = active()
-        return PlaybackSource { provider, wallTime, elapsedRealtime ->
-            sample(current, provider, wallTime, elapsedRealtime)
+        return object : PlaybackSource {
+            override fun sample(provider: String, wallTimeMillis: Long, elapsedRealtimeNanos: Long): Location? =
+                sample(current, provider, wallTimeMillis, elapsedRealtimeNanos)
+
+            override fun sampleForDelivery(provider: String, wallTimeMillis: Long, elapsedRealtimeNanos: Long): DeliveryFix? =
+                sampleForDelivery(current, provider, wallTimeMillis, elapsedRealtimeNanos)
         }
+    }
+
+    private fun sampleForDelivery(session: Session?, provider: String, wallTime: Long, elapsedRealtime: Long): DeliveryFix? {
+        val current = session ?: return null
+        val fix = sample(current, provider, wallTime, elapsedRealtime) ?: return null
+        return DeliveryFix(fix, current.startMs)
     }
 
     override fun observeSessionChanges(listener: Runnable): Runnable {

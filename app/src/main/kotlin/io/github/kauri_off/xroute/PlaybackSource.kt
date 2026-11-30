@@ -7,10 +7,17 @@ internal fun interface PlaybackSource {
     fun sample(provider: String, wallTimeMillis: Long, elapsedRealtimeNanos: Long): Location?
 
     @JvmRecord
-    data class DeliveryFix(val location: Location, val sessionStartMs: Long)
+    data class DeliveryFix(
+        val location: Location,
+        val sessionStartMs: Long,
+        val fixWallTimeMs: Long = location.time,
+    )
 
     fun sampleForDelivery(provider: String): DeliveryFix? =
         sample(provider)?.let { DeliveryFix(it, 0) }
+
+    fun sampleForDelivery(provider: String, wallTimeMillis: Long, elapsedRealtimeNanos: Long): DeliveryFix? =
+        sample(provider, wallTimeMillis, elapsedRealtimeNanos)?.let { DeliveryFix(it, 0) }
 
     fun delivered(fix: DeliveryFix) {}
 
