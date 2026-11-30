@@ -1,7 +1,9 @@
 package io.github.kauri_off.xroute
 
+import android.app.AlertDialog
 import android.graphics.Color
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -19,6 +21,7 @@ class Editor : ComponentActivity(), EditorMap.Listener {
     private val model by viewModels<EditorModel>()
     private lateinit var map: EditorMap
     private var expanded by mutableStateOf(false)
+    private var drawingDraft by mutableStateOf<Draft?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,7 +30,9 @@ class Editor : ComponentActivity(), EditorMap.Listener {
         map = EditorMap(this, EditorStyle(this), model.store.editor, this)
         expanded = savedInstanceState?.getBoolean("fullscreen") == true
         setContent {
-            BackHandler(expanded) { expanded = false }
+            BackHandler(expanded || drawingDraft != null) {
+                if (drawingDraft != null) setDrawing(false) else expanded = false
+            }
             LaunchedEffect(expanded) {
                 map.fullscreen(expanded)
                 val bars = WindowCompat.getInsetsController(window, window.decorView)
@@ -39,6 +44,35 @@ class Editor : ComponentActivity(), EditorMap.Listener {
     }
 
     override fun toggleFullscreen() { expanded = !expanded }
+    override fun toggleDrawing() {
+        if (drawingDraft != null || model.draft.points.isEmpty()) {
+            setDrawing(drawingDraft == null)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Заменить маршрут рисунком?")
+            .setMessage("Проведите пальцем по карте. После завершения рисунок заменит все текущие точки.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Рисовать") { _, _ -> setDrawing(true) }
+            .show()
+    }
+
+    private fun setDrawing(enabled: Boolean) {
+        drawingDraft = if (enabled) model.draft else null
+        if (enabled) model.preview = false
+        map.drawing(enabled)
+    }
+
+    override fun draw(points: List<GeoPoint>) {
+        val original = drawingDraft ?: return
+        if (original.points != model.draft.points || original.waypoints != model.draft.waypoints) {
+            setDrawing(false)
+            Toast.makeText(this, "Маршрут изменился. Включите рисование снова.", Toast.LENGTH_SHORT).show()
+        } else if (model.replaceWithStroke(points.map(GeoPoint::routePoint))) {
+            setDrawing(false)
+        }
+    }
+
     override fun tap(point: GeoPoint) { model.tap(point.routePoint()) }
     override fun select(index: Int) { model.select(index) }
     override fun drag(index: Int, point: GeoPoint, finished: Boolean) {
@@ -66,6 +100,7 @@ class Editor : ComponentActivity(), EditorMap.Listener {
 
     override fun onPause() {
         model.controller.pause()
+        setDrawing(false)
         model.preview = false
         model.dragging = false
         val edit = model.store.write(model.draft, model.store.editor.edit())

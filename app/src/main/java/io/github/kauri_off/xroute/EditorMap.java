@@ -40,6 +40,8 @@ import static io.github.kauri_off.xroute.EditorStyle.*;
 final class EditorMap {
     interface Listener {
         void toggleFullscreen();
+        void toggleDrawing();
+        void draw(List<GeoPoint> points);
         void tap(GeoPoint point);
         void select(int index);
         void drag(int index, GeoPoint point, boolean finished);
@@ -47,15 +49,18 @@ final class EditorMap {
     }
 
     final FrameLayout view;
-    private final ImageButton expand;
+    private final ImageButton expand, draw;
     private final MapView map;
     private final TextView summary, hint;
     private final Polyline border, line;
     private final PositionMarker preview = new PositionMarker(0xff926000, false);
     private final PositionMarker delivery = new PositionMarker(0xff17488c, true);
+    private final Stroke stroke;
     private final ArrayList<Marker> markers = new ArrayList<>();
     private final EditorStyle style;
     private final Listener listener;
+    private String mapHint = "";
+    private boolean drawing, drawingTouch;
 
     EditorMap(Activity activity, EditorStyle style, SharedPreferences draft, Listener listener) {
         this.style = style;
@@ -67,7 +72,16 @@ final class EditorMap {
         view = new FrameLayout(activity);
         view.setBackground(style.shape(0xffdce9e4, 18));
         view.setClipToOutline(true);
-        map = new MapView(activity);
+        view.setMotionEventSplittingEnabled(false);
+        stroke = new Stroke();
+        map = new MapView(activity) {
+            @Override public boolean dispatchTouchEvent(MotionEvent event) {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) drawingTouch = drawing;
+                if (!drawingTouch) return super.dispatchTouchEvent(event);
+                drawTouch(event);
+                return true;
+            }
+        };
         map.setDestroyMode(false);
         map.setMultiTouchControls(true);
         map.setVerticalMapRepetitionEnabled(false);
@@ -81,7 +95,7 @@ final class EditorMap {
         view.addView(map, new FrameLayout.LayoutParams(-1, -1));
         map.getOverlays().add(new MapEventsOverlay(new MapEventsReceiver() {
             @Override public boolean singleTapConfirmedHelper(GeoPoint point) {
-                listener.tap(point);
+                if (!drawing) listener.tap(point);
                 return true;
             }
 
@@ -91,6 +105,7 @@ final class EditorMap {
         }));
         border = routeLine(Color.WHITE, 8);
         line = routeLine(ACCENT, 4);
+        map.getOverlays().add(stroke);
 
         summary = style.label("", 13, INK, true);
         summary.setPadding(style.dp(12), style.dp(9), style.dp(12), style.dp(9));
@@ -107,6 +122,7 @@ final class EditorMap {
         toolsParams.setMarginEnd(style.dp(10));
         view.addView(tools, toolsParams);
         expand = mapButton(tools, "На весь экран", "expand", listener::toggleFullscreen);
+        draw = mapButton(tools, "Нарисовать маршрут", "draw", listener::toggleDrawing);
         mapButton(tools, "Увеличить масштаб", "plus", () -> map.getController().zoomIn());
         mapButton(tools, "Уменьшить масштаб", "minus", () -> map.getController().zoomOut());
         hint = style.label("", 12, INK, true);
@@ -141,7 +157,8 @@ final class EditorMap {
             boolean compact = height < style.dp(230);
             boolean shortMap = height < style.dp(110);
             boolean horizontal = tools.getOrientation() == LinearLayout.HORIZONTAL;
-            if (compact == horizontal && shortMap == (summary.getVisibility() == View.GONE)) return;
+            if (compact == horizontal && shortMap == (summary.getVisibility() == View.GONE)
+                    && (!compact || right - left == oldRight - oldLeft)) return;
             summary.setVisibility(shortMap ? View.GONE : View.VISIBLE);
             hint.setVisibility(shortMap || hint.getText().length() == 0 ? View.GONE : View.VISIBLE);
             tools.setOrientation(compact ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
@@ -150,10 +167,12 @@ final class EditorMap {
             toolsParams.topMargin = compact ? 0 : style.dp(10);
             toolsParams.bottomMargin = compact && !shortMap ? style.dp(40) : 0;
             tools.setLayoutParams(toolsParams);
-            for (int i = 0; i < tools.getChildCount(); i++) {
+            int count = tools.getChildCount();
+            int compactWidth = (right - left - style.dp(10) - (count - 1) * style.dp(5)) / count;
+            for (int i = 0; i < count; i++) {
                 View child = tools.getChildAt(i);
                 LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) child.getLayoutParams();
-                params.width = style.dp(48);
+                params.width = compact ? Math.max(1, Math.min(style.dp(48), compactWidth)) : style.dp(48);
                 params.bottomMargin = compact ? 0 : style.dp(5);
                 params.setMarginStart(compact && i > 0 ? style.dp(5) : 0);
                 child.setLayoutParams(params);
@@ -194,9 +213,50 @@ final class EditorMap {
         expand.setImageDrawable(new MapIcon(enabled ? "collapse" : "expand"));
     }
 
+    void drawing(boolean enabled) {
+        drawing = enabled;
+        String label = enabled ? "Отменить рисование" : "Нарисовать маршрут";
+        draw.setContentDescription(label);
+        draw.setTooltipText(label);
+        draw.setBackground(style.ripple(enabled ? 0xffbdeee2 : 0xfaffffff, 12));
+        if (!enabled) stroke.clear();
+        hint(mapHint);
+        map.invalidate();
+    }
+
+    private void drawTouch(MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN -> {
+                map.getParent().requestDisallowInterceptTouchEvent(true);
+                map.getController().stopAnimation(false);
+                stroke.clear();
+                stroke.add(map.getProjection(), event.getX(), event.getY(), stroke.spacing);
+            }
+            case MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                boolean finished = event.getActionMasked() == MotionEvent.ACTION_UP;
+                if (finished) drawingTouch = false;
+                if (!stroke.points.isEmpty() && event.getPointerCount() == 1) {
+                    Projection projection = map.getProjection();
+                    for (int i = 0; i < event.getHistorySize(); i++) {
+                        stroke.add(projection, event.getHistoricalX(i), event.getHistoricalY(i), stroke.spacing);
+                    }
+                    stroke.add(projection, event.getX(), event.getY(), finished ? 1 : stroke.spacing);
+                    if (finished && stroke.longEnough) {
+                        listener.draw(new ArrayList<>(stroke.points));
+                    }
+                }
+                if (finished || event.getPointerCount() != 1) stroke.clear();
+            }
+            case MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) drawingTouch = false;
+                stroke.clear();
+            }
+        }
+        map.invalidate();
+    }
 
     void renderPoints(List<GeoPoint> points, int selected) {
-        ArrayList<Overlay> overlays = new ArrayList<>(points.size() + 2);
+        ArrayList<Overlay> overlays = new ArrayList<>(points.size() + 3);
         markers.clear();
         boolean dense = points.size() > 45;
         for (int i = 0; i < points.size(); i++) {
@@ -242,6 +302,7 @@ final class EditorMap {
         if (selected >= 0) overlays.add(markers.get(selected));
         overlays.add(preview);
         overlays.add(delivery);
+        overlays.add(stroke);
         map.getOverlays().subList(3, map.getOverlays().size()).clear();
         map.getOverlays().addAll(overlays);
         map.invalidate();
@@ -257,7 +318,7 @@ final class EditorMap {
             Marker marker = markers.get(index);
             marker.setIcon(new Pin(index, true, dense));
             map.getOverlays().remove(marker);
-            map.getOverlays().add(map.getOverlays().size() - 2, marker);
+            map.getOverlays().add(map.getOverlays().size() - 3, marker);
         }
         map.invalidate();
     }
@@ -282,6 +343,8 @@ final class EditorMap {
     }
 
     void hint(String value) {
+        mapHint = value;
+        if (drawing) value = "Ведите пальцем. Рисунок заменит маршрут.";
         if (!value.contentEquals(hint.getText())) hint.setText(value);
         int height = view.getHeight();
         int visibility = value.isEmpty() || (height > 0 && height < style.dp(110)) ? View.GONE : View.VISIBLE;
@@ -355,6 +418,64 @@ final class EditorMap {
     void onResume() { map.onResume(); }
     void onPause() { map.onPause(); }
     void onDestroy() { map.onDetach(); }
+
+    private final class Stroke extends Overlay {
+        private static final int MAX_POINTS = 2000;
+        private final ArrayList<GeoPoint> points = new ArrayList<>();
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final Point pixel = new Point();
+        private float firstX, firstY, lastX, lastY, spacing;
+        private boolean longEnough;
+
+        Stroke() {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            clear();
+        }
+
+        void clear() {
+            points.clear();
+            spacing = style.dp(3);
+            longEnough = false;
+        }
+
+        void add(Projection projection, float x, float y, float minimum) {
+            if (points.isEmpty()) {
+                firstX = x;
+                firstY = y;
+            } else {
+                if (Math.hypot(x - lastX, y - lastY) < minimum) return;
+                if (!longEnough) longEnough = Math.hypot(x - firstX, y - firstY) >= style.dp(12);
+            }
+            if (points.size() == MAX_POINTS) {
+                for (int i = 1; i < MAX_POINTS / 2; i++) points.set(i, points.get(2 * i));
+                points.subList(MAX_POINTS / 2, MAX_POINTS).clear();
+                spacing *= 2;
+            }
+            projection.unrotateAndScalePoint(Math.round(x), Math.round(y), pixel);
+            points.add(new GeoPoint(projection.fromPixels(pixel.x, pixel.y)));
+            lastX = x;
+            lastY = y;
+        }
+
+        @Override public void draw(Canvas canvas, Projection projection) {
+            if (points.size() < 2) return;
+            path.rewind();
+            for (int i = 0; i < points.size(); i++) {
+                projection.toPixels(points.get(i), pixel);
+                if (i == 0) path.moveTo(pixel.x, pixel.y);
+                else path.lineTo(pixel.x, pixel.y);
+            }
+            paint.setColor(Color.WHITE);
+            paint.setStrokeWidth(style.dp(7));
+            canvas.drawPath(path, paint);
+            paint.setColor(0xff926000);
+            paint.setStrokeWidth(style.dp(4));
+            canvas.drawPath(path, paint);
+        }
+    }
 
     private final class PositionMarker extends Overlay {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -458,6 +579,17 @@ final class EditorMap {
             canvas.scale(getBounds().width() / 24f, getBounds().height() / 24f);
             paint.setStrokeWidth(1.8f);
             switch (type) {
+                case "draw" -> {
+                    Path pencil = new Path();
+                    pencil.moveTo(5, 15);
+                    pencil.lineTo(15, 5);
+                    pencil.lineTo(19, 9);
+                    pencil.lineTo(9, 19);
+                    pencil.lineTo(4, 20);
+                    pencil.close();
+                    canvas.drawPath(pencil, paint);
+                    canvas.drawLine(13, 7, 17, 11, paint);
+                }
                 case "plus", "minus" -> {
                     canvas.drawLine(5, 12, 19, 12, paint);
                     if (type.equals("plus")) canvas.drawLine(12, 5, 12, 19, paint);

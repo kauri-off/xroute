@@ -58,6 +58,25 @@ internal class EditorModel(application: Application) : AndroidViewModel(applicat
         } else message = "Достигнут лимит в 2000 точек"
     }
 
+    fun replaceWithStroke(stroke: List<Route.Point>): Boolean {
+        val minimumSpacingMeters = 0.02
+        val points = buildList<Route.Point> {
+            for (point in stroke) {
+                val last = lastOrNull()
+                if (last == null || last.geoPoint().distanceToAsDouble(point.geoPoint()) >= minimumSpacingMeters) {
+                    add(point)
+                }
+            }
+        }
+        if (points.size < 2 ||
+            runCatching { Route(points, 1.0, Route.Profile.LINEAR, false, true, false, false, 0) }.isFailure
+        ) return false
+        cancelDirections()
+        edit(draft.copy(points = points, selected = points.lastIndex, waypoints = emptyList(),
+            waypointSelection = 0, closed = true))
+        return true
+    }
+
     fun move(index: Int, point: Route.Point) {
         if (index !in draft.points.indices) return
         edit(draft.copy(points = draft.points.toMutableList().apply { set(index, point) }, selected = index))
