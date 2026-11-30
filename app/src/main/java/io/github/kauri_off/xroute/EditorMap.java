@@ -276,7 +276,8 @@ final class EditorMap {
 
     void hint(String value) {
         if (!value.contentEquals(hint.getText())) hint.setText(value);
-        int visibility = value.isEmpty() || view.getHeight() < style.dp(110) ? View.GONE : View.VISIBLE;
+        int height = view.getHeight();
+        int visibility = value.isEmpty() || (height > 0 && height < style.dp(110)) ? View.GONE : View.VISIBLE;
         if (visibility != hint.getVisibility()) hint.setVisibility(visibility);
     }
 
