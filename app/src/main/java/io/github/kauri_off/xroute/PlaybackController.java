@@ -23,6 +23,7 @@ final class PlaybackController {
     private boolean resumed;
     private long generation;
     private String commandError = "";
+    private boolean stoppedOutsideScope;
     private final Runnable expireReceipt = this::expireReceipt;
     private String cachedRaw;
     private Session cachedSession;
@@ -69,7 +70,10 @@ final class PlaybackController {
     private void serviceChanged() {
         generation++;
         main.removeCallbacks(refresh);
-        if (service != app.service()) commandError = "";
+        if (service != app.service()) {
+            commandError = "";
+            stoppedOutsideScope = false;
+        }
         service = app.service();
         if (service == null) {
             emit(PlaybackState.disconnected(state.target()));
@@ -129,6 +133,7 @@ final class PlaybackController {
             main.post(() -> {
                 if (ticket != generation) return;
                 commandError = error;
+                if (error.isEmpty()) stoppedOutsideScope = false;
                 refresh();
             });
         });
@@ -142,9 +147,11 @@ final class PlaybackController {
             List<String> scope = readScope(bound);
             Session session = null;
             String failure = "";
+            boolean removed = false;
             try {
                 if (app.sessionUnconfirmed(bound)) throw new IllegalStateException("Vector не подтвердил запись.");
-                String raw = bound.getRemotePreferences(Session.GROUP).getString(Session.KEY, null);
+                var preferences = bound.getRemotePreferences(Session.GROUP);
+                String raw = preferences.getString(Session.KEY, null);
                 if (raw == null) {
                     cachedSession = null;
                     cachedRaw = null;
@@ -153,16 +160,32 @@ final class PlaybackController {
                     cachedRaw = raw;
                 }
                 session = cachedSession;
+                if (session != null && scope != null && !scope.contains(session.target()) && app.service() == bound) {
+                    if (!app.commitSession(bound, preferences.edit().remove(Session.KEY))) {
+                        throw new IllegalStateException("Vector не подтвердил запись.");
+                    }
+                    session = null;
+                    cachedSession = null;
+                    cachedRaw = null;
+                    removed = true;
+                }
             } catch (RuntimeException | JSONException e) {
-                failure = "Состояние сессии неизвестно. " + detail(e);
+                failure = (session == null ? "Состояние сессии неизвестно. "
+                        : "Не удалось остановить маршрут исключённого приложения. ") + detail(e);
             }
             var process = session == null ? PlaybackState.ProcessState.UNKNOWN : readProcess(bound, session.target());
             Session current = session;
             String readError = failure;
+            boolean stopped = removed;
             main.post(() -> {
                 if (ticket != generation) return;
+                if (stopped) {
+                    stoppedOutsideScope = true;
+                    commandError = "";
+                }
                 String error = readError.isEmpty() ? commandError : readError;
                 var next = state.observed(scope, current, process, error, System.currentTimeMillis());
+                if (stoppedOutsideScope && current == null) next = next.withScopeStopNotice();
                 if (current != null && error.isEmpty() && state.session() == current && state.receipt() != null
                         && state.receipt().fresh(SystemClock.elapsedRealtime())) {
                     next = next.withReceipt(state.receipt());

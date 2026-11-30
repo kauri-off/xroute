@@ -15,6 +15,7 @@ internal data class PlaybackState private constructor(
     val error: String,
     val nowMs: Long,
     val receipt: DeliveryReceipt?,
+    val scopeStopped: Boolean = false,
 ) {
     enum class Phase { DISCONNECTED, LOADING, IDLE, PUBLISHING, PUBLISHED, FINISHED, STOPPING, ERROR }
     enum class ProcessState { UNKNOWN, UNLISTED, LOADED, STALE, RELOADING, FAILED }
@@ -38,6 +39,8 @@ internal data class PlaybackState private constructor(
         }
         return PlaybackState(next, packages, selected, scope != null, published, status, failure, now, null)
     }
+
+    fun withScopeStopNotice() = copy(scopeStopped = true)
 
     fun withReceipt(confirmed: DeliveryReceipt?) = copy(receipt = confirmed)
 
@@ -74,7 +77,7 @@ internal data class PlaybackState private constructor(
     fun sessionText(): String = when (phase) {
         Phase.DISCONNECTED -> "Vector не подключён"
         Phase.LOADING -> "Читаем сессию из Vector…"
-        Phase.IDLE -> "Маршрут остановлен"
+        Phase.IDLE -> if (scopeStopped) "Маршрут остановлен: приложение исключено из области Vector" else "Маршрут остановлен"
         Phase.PUBLISHING -> "Публикуем маршрут…"
         Phase.STOPPING -> "Останавливаем сессию…"
         Phase.ERROR -> error
