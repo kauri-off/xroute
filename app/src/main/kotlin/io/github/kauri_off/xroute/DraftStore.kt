@@ -12,11 +12,15 @@ internal data class Draft(
     val profile: Route.Profile = Route.Profile.LINEAR,
     val round: Boolean = false,
     val waypoints: List<Route.Point> = emptyList(),
-    val waypointSelection: Int = 0
+    val waypointSelection: Int = 0,
+    val closed: Boolean = false,
+    val varyPath: Boolean = false,
+    val varyPace: Boolean = false,
+    val seed: Long = 0
 ) {
     fun buildRoute(): Route {
         val kmh = speed.trim().replace(',', '.').toDoubleOrNull() ?: 0.0
-        return Route(points, kmh / 3.6, profile, round)
+        return Route(points, kmh / 3.6, profile, round, closed, varyPath, varyPace, seed)
     }
 }
 
@@ -49,7 +53,11 @@ internal class DraftStore(private val context: Context) {
             Route.Profile.entries.getOrElse(source.getInt("profile", 0)) { Route.Profile.LINEAR },
             source.getBoolean("round_turns", false),
             waypoints.takeIf { it.size >= 2 }.orEmpty(),
-            source.getInt("original_selection", 0).coerceIn(0, maxOf(0, waypoints.lastIndex))
+            source.getInt("original_selection", 0).coerceIn(0, maxOf(0, waypoints.lastIndex)),
+            closed = source.getBoolean("closed", false),
+            varyPath = source.getBoolean("vary_path", false),
+            varyPace = source.getBoolean("vary_pace", false),
+            seed = source.getLong("variation_seed", 0)
         )
     }
 
@@ -57,6 +65,9 @@ internal class DraftStore(private val context: Context) {
         .putString("points", encode(draft.points)).putInt("selected", draft.selected)
         .putString("speed", draft.speed).putInt("profile", draft.profile.ordinal)
         .putBoolean("round_turns", draft.round)
+        .putBoolean("closed", draft.closed)
+        .putBoolean("vary_path", draft.varyPath).putBoolean("vary_pace", draft.varyPace)
+        .putLong("variation_seed", draft.seed)
         .putString("original_waypoints", encode(draft.waypoints)).putInt("original_selection", draft.waypointSelection)
 
     private fun readPoints(source: SharedPreferences, key: String, limit: Int): List<Route.Point> = buildList {

@@ -20,7 +20,13 @@ public class PlaybackContractTest {
         assertFalse(decoded.geometry().contains(points.get(1)));
         assertEquals(points.get(0), decoded.geometry().get(0));
         assertEquals(points.get(2), decoded.sample(decoded.durationSeconds() + 1).point());
-        var old = new JSONObject(encoded).put("v", 1);
+        assertFalse(decoded.closed);
+        assertFalse(decoded.varyPath);
+        assertFalse(decoded.varyPace);
+        assertEquals(0L, decoded.seed);
+        var old = new JSONObject(encoded);
+        assertEquals(2, old.getInt("v"));
+        old.put("v", 1);
         old.remove("roundTurns");
         Route straight = Session.decode(old.toString()).route();
         assertEquals(points, straight.geometry());
@@ -31,7 +37,9 @@ public class PlaybackContractTest {
         var original = new Session("dev.walk.tracker", 1000, new Route(points, 1, Route.Profile.LINEAR));
         long appliedAt = 121000;
         var updated = original.updatedAt(appliedAt, new Route(points, 2, Route.Profile.SMOOTH));
-        var decoded = Session.decode(updated.encode());
+        String encoded = updated.encode();
+        assertEquals(3, new JSONObject(encoded).getInt("v"));
+        var decoded = Session.decode(encoded);
         var before = original.route().sample(original.elapsedAt(appliedAt)).point();
         var after = decoded.route().sample(decoded.elapsedAt(appliedAt)).point();
         assertEquals(before.lat(), after.lat(), 1e-9);
@@ -45,6 +53,42 @@ public class PlaybackContractTest {
         var route = new Route(points, 1, Route.Profile.LINEAR);
         var session = new Session("dev.walk.tracker", 1000, route);
         session.updatedAt(1000 + (long) Math.ceil(route.durationSeconds() * 1000), route);
+    }
+
+    @Test public void roundTripKeepsTheSeedAndSamplesForThePublishedCircuit() throws Exception {
+        long seed = Long.MIN_VALUE + 19;
+        Route tuned = new Route(points, 1.5, Route.Profile.SMOOTH, true, true, true, true, seed);
+        Session decoded = Session.decode(new Session("dev.walk.tracker", 12345, tuned).encode());
+        assertEquals("dev.walk.tracker", decoded.target());
+        assertEquals(12345L, decoded.startMs());
+        Route published = decoded.route();
+        assertTrue(published.closed);
+        assertTrue(published.varyPath);
+        assertTrue(published.varyPace);
+        assertEquals(seed, published.seed);
+        assertEquals(points, published.points);
+        assertEquals(tuned.geometry(), published.geometry());
+        assertEquals(tuned.durationSeconds(), published.durationSeconds(), 0);
+        for (int i = 0; i <= 20; i++) {
+            double elapsed = i * tuned.durationSeconds() / 20;
+            assertEquals(tuned.sample(elapsed), published.sample(elapsed));
+        }
+        assertEquals(new Route.Fix(points.get(0), 0, 0), published.sample(published.durationSeconds()));
+    }
+
+    @Test public void applyingNewPaceKeepsThePublishedPosition() throws Exception {
+        var original = new Session("dev.walk.tracker", 1000,
+                new Route(points, 1, Route.Profile.LINEAR, false, true, false, true, 41));
+        var next = new Route(points, 2, Route.Profile.SMOOTH, false, true, false, true, 42);
+        long appliedAt = 121000;
+        var updated = original.updatedAt(appliedAt, next);
+        var decoded = Session.decode(updated.encode());
+        var before = original.route().sample(original.elapsedAt(appliedAt)).point();
+        var after = decoded.route().sample(decoded.elapsedAt(appliedAt)).point();
+        assertEquals(before.lat(), after.lat(), 1e-9);
+        assertEquals(before.lon(), after.lon(), 1e-9);
+        assertEquals(updated.offsetSeconds(), decoded.offsetSeconds(), 0);
+        assertEquals(next.seed, decoded.route().seed);
     }
 
     @Test public void repeatedLegJoinIsRemoved() throws Exception {

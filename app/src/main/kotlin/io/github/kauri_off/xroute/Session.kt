@@ -31,9 +31,22 @@ internal data class Session @JvmOverloads constructor(
         val points = JSONArray().apply {
             for (point in route.points) put(JSONArray().put(point.lat()).put(point.lon()))
         }
+        val version = when {
+            route.closed || route.varyPath || route.varyPace || route.seed != 0L -> 4
+            offsetSeconds != 0.0 -> 3
+            else -> 2
+        }
         return JSONObject()
-            .put("v", if (offsetSeconds == 0.0) 2 else 3)
-            .apply { if (offsetSeconds != 0.0) put("offsetSeconds", offsetSeconds) }
+            .put("v", version)
+            .apply {
+                if (version >= 3) put("offsetSeconds", offsetSeconds)
+                if (version >= 4) {
+                    put("closed", route.closed)
+                    put("varyPath", route.varyPath)
+                    put("varyPace", route.varyPace)
+                    put("seed", route.seed.toString())
+                }
+            }
             .put("roundTurns", route.roundTurns)
             .put("target", target)
             .put("startMs", startMs)
@@ -53,18 +66,25 @@ internal data class Session @JvmOverloads constructor(
         fun decode(raw: String): Session {
             val json = JSONObject(raw)
             val version = json.getInt("v")
-            if (version !in 1..3) throw JSONException("Неизвестная версия маршрута")
+            if (version !in 1..4) throw JSONException("Неизвестная версия маршрута")
             val array = json.getJSONArray("points")
             if (array.length() > 2000) throw JSONException("Слишком много точек")
             val points = List(array.length()) {
                 val point = array.getJSONArray(it)
                 Route.Point(point.getDouble(0), point.getDouble(1))
             }
+            val seed = if (version >= 4) {
+                json.getString("seed").toLongOrNull() ?: throw JSONException("Некорректное зерно вариации")
+            } else 0L
             val route = Route(
                 points,
                 json.getDouble("meanMps"),
                 Route.Profile.valueOf(json.getString("profile")),
-                version >= 2 && json.getBoolean("roundTurns")
+                version >= 2 && json.getBoolean("roundTurns"),
+                version >= 4 && json.getBoolean("closed"),
+                version >= 4 && json.getBoolean("varyPath"),
+                version >= 4 && json.getBoolean("varyPace"),
+                seed
             )
             val offset = if (version >= 3) json.getDouble("offsetSeconds") else 0.0
             return Session(json.getString("target"), json.getLong("startMs"), route, offset)
