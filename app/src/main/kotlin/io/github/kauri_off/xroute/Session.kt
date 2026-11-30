@@ -23,7 +23,11 @@ internal data class Session @JvmOverloads constructor(
         val elapsed = elapsedAt(wallTimeMs)
         check(elapsed < route.durationSeconds()) { "Маршрут уже завершён." }
         val start = maxOf(wallTimeMs, startMs + 1)
-        return Session(target, start, next, next.elapsedAtProgress(route.progressAt(elapsed)))
+        val progress = route.progressAt(elapsed)
+        val nextProgress = if (route.laps != null && next.laps != null) {
+            progress * route.distanceMeters() / next.distanceMeters()
+        } else progress
+        return Session(target, start, next, next.elapsedAtProgress(nextProgress))
     }
 
     @Throws(JSONException::class)
@@ -32,6 +36,7 @@ internal data class Session @JvmOverloads constructor(
             for (point in route.points) put(JSONArray().put(point.lat()).put(point.lon()))
         }
         val version = when {
+            route.laps != null -> 5
             route.closed || route.varyPath || route.varyPace || route.seed != 0L -> 4
             offsetSeconds != 0.0 -> 3
             else -> 2
@@ -45,6 +50,11 @@ internal data class Session @JvmOverloads constructor(
                     put("varyPath", route.varyPath)
                     put("varyPace", route.varyPace)
                     put("seed", route.seed.toString())
+                }
+                route.laps?.let {
+                    put("distanceMeters", it.meters())
+                    put("pacePercent", it.pacePercent())
+                    put("gpsMeters", it.gpsMeters())
                 }
             }
             .put("roundTurns", route.roundTurns)
@@ -66,7 +76,7 @@ internal data class Session @JvmOverloads constructor(
         fun decode(raw: String): Session {
             val json = JSONObject(raw)
             val version = json.getInt("v")
-            if (version !in 1..4) throw JSONException("Неизвестная версия маршрута")
+            if (version !in 1..5) throw JSONException("Неизвестная версия маршрута")
             val array = json.getJSONArray("points")
             if (array.length() > 2000) throw JSONException("Слишком много точек")
             val points = List(array.length()) {
@@ -84,7 +94,10 @@ internal data class Session @JvmOverloads constructor(
                 version >= 4 && json.getBoolean("closed"),
                 version >= 4 && json.getBoolean("varyPath"),
                 version >= 4 && json.getBoolean("varyPace"),
-                seed
+                seed,
+                if (version == 5) LapSimulation.Settings(
+                    json.getDouble("distanceMeters"), json.getDouble("pacePercent"), json.getDouble("gpsMeters"),
+                ) else null,
             )
             val offset = if (version >= 3) json.getDouble("offsetSeconds") else 0.0
             return Session(json.getString("target"), json.getLong("startMs"), route, offset)

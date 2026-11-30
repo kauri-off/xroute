@@ -16,13 +16,22 @@ internal data class Draft(
     val closed: Boolean = false,
     val varyPath: Boolean = false,
     val varyPace: Boolean = false,
-    val seed: Long = 0
+    val seed: Long = 0,
+    val repeat: Boolean = false,
+    val repeatDistance: String = "1000",
+    val paceSwing: String = "20",
+    val gpsSpread: String = "4",
 ) {
     fun buildRoute(): Route {
         val kmh = speed.trim().replace(',', '.').toDoubleOrNull() ?: 0.0
-        return Route(points, kmh / 3.6, profile, round, closed, varyPath, varyPace, seed)
+        val laps = if (repeat) LapSimulation.Settings(
+            repeatDistance.decimal(), paceSwing.decimal(), gpsSpread.decimal(),
+        ) else null
+        return Route(points, kmh / 3.6, profile, round, closed, varyPath, varyPace, seed, laps)
     }
 }
+
+internal fun String.decimal() = trim().replace(',', '.').toDoubleOrNull() ?: Double.NaN
 
 internal class DraftStore(private val context: Context) {
     val editor = prefs("editor")
@@ -57,7 +66,11 @@ internal class DraftStore(private val context: Context) {
             closed = source.getBoolean("closed", false),
             varyPath = source.getBoolean("vary_path", false),
             varyPace = source.getBoolean("vary_pace", false),
-            seed = source.getLong("variation_seed", 0)
+            seed = source.getLong("variation_seed", 0),
+            repeat = source.getBoolean("repeat", false),
+            repeatDistance = source.getString("repeat_distance", "1000") ?: "1000",
+            paceSwing = source.getString("pace_swing", "20") ?: "20",
+            gpsSpread = source.getString("gps_spread", "4") ?: "4",
         )
     }
 
@@ -68,6 +81,8 @@ internal class DraftStore(private val context: Context) {
         .putBoolean("closed", draft.closed)
         .putBoolean("vary_path", draft.varyPath).putBoolean("vary_pace", draft.varyPace)
         .putLong("variation_seed", draft.seed)
+        .putBoolean("repeat", draft.repeat).putString("repeat_distance", draft.repeatDistance)
+        .putString("pace_swing", draft.paceSwing).putString("gps_spread", draft.gpsSpread)
         .putString("original_waypoints", encode(draft.waypoints)).putInt("original_selection", draft.waypointSelection)
 
     private fun readPoints(source: SharedPreferences, key: String, limit: Int): List<Route.Point> = buildList {

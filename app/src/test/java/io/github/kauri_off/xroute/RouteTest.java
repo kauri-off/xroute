@@ -121,6 +121,67 @@ public class RouteTest {
         }
     }
 
+    @Test public void repeatsUntilDistanceAndStopsAtPartialLap() {
+        var points = loopPoints();
+        var once = new Route(points, 2, Route.Profile.LINEAR, false, true, false, false, 0);
+        double lap = once.distanceMeters();
+        var repeated = repeat(points, lap * 2.25, 0, 0, 42);
+        assertEquals(lap * 2.25 / 2, repeated.durationSeconds(), 1e-9);
+        assertEquals(points.get(0), repeated.sample(lap / 2).point());
+        assertEquals(2, repeated.sample(lap / 2).speedMps(), 0);
+        assertEquals(once.sample(lap / 8).point().lat(), repeated.sample(repeated.durationSeconds()).point().lat(), 1e-9);
+        assertEquals(once.sample(lap / 8).point().lon(), repeated.sample(repeated.durationSeconds()).point().lon(), 1e-9);
+        assertEquals(0, repeated.sample(repeated.durationSeconds()).speedMps(), 0);
+        assertEquals(repeated.sample(repeated.durationSeconds()), repeated.sample(repeated.durationSeconds() + 100));
+    }
+
+    @Test public void observedTracksStayCloseAndDifferOnTheNextLap() {
+        var points = loopPoints();
+        double lap = repeat(points, 1000, 0, 0, 42).lapMeters();
+        var ideal = repeat(points, lap * 2.25, 0, 0, 42);
+        var noisy = repeat(points, lap * 2.25, 0, 8, 42);
+        var restored = repeat(points, lap * 2.25, 0, 8, 42);
+        var rerolled = repeat(points, lap * 2.25, 0, 8, 43);
+        assertNotEquals(noisy.sample(10).point(), noisy.sample(lap / 2 + 10).point());
+        assertNotEquals(noisy.sample(10).point(), rerolled.sample(10).point());
+        for (int second = 0; second < noisy.durationSeconds(); second++) {
+            var fix = noisy.sample(second);
+            var exact = ideal.sample(second);
+            assertEquals(restored.sample(second), fix);
+            assertTrue(metersBetween(fix.point(), exact.point()) <= 8.00001);
+            assertEquals(exact.speedMps(), fix.speedMps(), 0);
+        }
+        assertTrue(metersBetween(noisy.sample(lap / 2 - .01).point(), noisy.sample(lap / 2 + .01).point()) < .15);
+        assertTrue(noisy.displayGeometry().size() <= 2501);
+    }
+
+    @Test public void paceSliderBoundsTheSpeedAndPreservesTheFinishTime() {
+        var constant = repeat(loopPoints(), 1000, 0, 0, 42);
+        var variable = repeat(loopPoints(), 1000, 40, 0, 42);
+        assertEquals(constant.durationSeconds(), variable.durationSeconds(), 0);
+        assertEquals(constant.sample(constant.durationSeconds()), variable.sample(variable.durationSeconds()));
+        assertNotEquals(constant.sample(10).speedMps(), variable.sample(10).speedMps());
+        for (int t = 1; t < 500; t++) {
+            double speed = variable.sample(t).speedMps();
+            assertTrue(speed >= 1.2 && speed <= 2.8);
+            assertEquals(t, variable.elapsedAtProgress(variable.progressAt(t)), 1e-9);
+        }
+    }
+
+    private static List<Route.Point> loopPoints() {
+        return List.of(new Route.Point(0, 0), new Route.Point(0, .001),
+                new Route.Point(.001, .001), new Route.Point(.001, 0));
+    }
+
+    private static Route repeat(List<Route.Point> points, double meters, double pace, double gps, long seed) {
+        return new Route(points, 2, Route.Profile.LINEAR, false, false, false, false, seed,
+                new LapSimulation.Settings(meters, pace, gps));
+    }
+
+    private static double metersBetween(Route.Point a, Route.Point b) {
+        return Math.toRadians(Math.hypot(a.lat() - b.lat(), a.lon() - b.lon())) * Route.RADIUS;
+    }
+
     @Test(expected = IllegalArgumentException.class) public void rejectsRepeatedWaypoint() {
         new Route(List.of(new Route.Point(1, 2), new Route.Point(1, 2)), 1, Route.Profile.WAVE);
     }

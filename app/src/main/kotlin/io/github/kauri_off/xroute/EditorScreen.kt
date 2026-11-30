@@ -113,10 +113,23 @@ private fun RouteSettings(
                     val kmh = draft.speed.trim().replace(',', '.').toDoubleOrNull()
                     if (kmh == null || !(kmh > 0 && kmh <= 360)) Text("Введите скорость выше нуля, до 360 км/ч", color = MaterialTheme.colorScheme.error)
                     RouteOption("Скруглять повороты", draft.round) { model.edit(draft.copy(round = it)) }
-                    RouteOption("Замкнуть маршрут", draft.closed) { model.edit(draft.copy(closed = it)) }
-                    RouteOption("Вариация траектории", draft.varyPath) { model.edit(draft.copy(varyPath = it)) }
-                    RouteOption("Вариация темпа", draft.varyPace) { model.edit(draft.copy(varyPace = it)) }
-                    if (draft.varyPath || draft.varyPace) TextButton(onClick = {
+                    RouteOption("Повторять круг до дистанции", draft.repeat) { model.edit(draft.copy(repeat = it)) }
+                    if (draft.repeat) {
+                        RouteNumber("Дистанция, м", draft.repeatDistance, 1..100_000) {
+                            model.edit(draft.copy(repeatDistance = it))
+                        }
+                        RouteNumber("Колебания темпа, %", draft.paceSwing, 0..80) {
+                            model.edit(draft.copy(paceSwing = it))
+                        }
+                        RouteNumber("Разброс GPS, м", draft.gpsSpread, 0..50) {
+                            model.edit(draft.copy(gpsSpread = it))
+                        }
+                    } else {
+                        RouteOption("Замкнуть маршрут", draft.closed) { model.edit(draft.copy(closed = it)) }
+                        RouteOption("Вариация траектории", draft.varyPath) { model.edit(draft.copy(varyPath = it)) }
+                        RouteOption("Вариация темпа", draft.varyPace) { model.edit(draft.copy(varyPace = it)) }
+                    }
+                    if (draft.repeat || draft.varyPath || draft.varyPace) TextButton(onClick = {
                         model.edit(draft.copy(seed = kotlin.random.Random.nextLong()))
                     }) { Text("Обновить вариации") }
                     Column {
@@ -132,6 +145,15 @@ private fun RouteSettings(
             }
         }
     }
+}
+
+@Composable
+private fun RouteNumber(label: String, value: String, range: IntRange, edit: (String) -> Unit) {
+    val invalid = value.decimal() !in range.first.toDouble()..range.last.toDouble()
+    OutlinedTextField(value, edit, modifier = Modifier.fillMaxWidth(), label = { Text(label) },
+        isError = invalid, singleLine = true,
+        supportingText = if (invalid) {{ Text("Допустимо от ${range.first} до ${range.last}") }} else null,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
 }
 
 @Composable
@@ -191,7 +213,7 @@ private fun SyncMap(model: EditorModel, map: EditorMap, state: PlaybackState) {
         map.renderPoints(draft.points.map(Route.Point::geoPoint), draft.selected)
     }
     LaunchedEffect(map, draft.points, route) {
-        map.renderLine((route?.geometry() ?: draft.points).map(Route.Point::geoPoint), route != null)
+        map.renderLine((route?.displayGeometry() ?: draft.points).map(Route.Point::geoPoint), route != null)
         val count = draft.points.size
         val word = when {
             count % 100 in 11..14 -> "точек"
@@ -200,9 +222,10 @@ private fun SyncMap(model: EditorModel, map: EditorMap, state: PlaybackState) {
             else -> "точек"
         }
         val summary = route?.let {
-            val meters = it.durationSeconds() * it.meanMps
+            val meters = it.distanceMeters()
             val distance = if (meters < 1000) "%.0f м".format(meters) else "%.2f км".format(meters / 1000)
-            " · $distance · ${duration(it.durationSeconds())}"
+            val laps = if (draft.repeat) " · %.1f кр.".format(meters / it.lapMeters()) else ""
+            " · $distance$laps · ${duration(it.durationSeconds())}"
         }.orEmpty()
         map.caption("$count $word$summary")
     }
