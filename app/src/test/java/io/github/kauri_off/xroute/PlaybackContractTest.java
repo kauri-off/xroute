@@ -10,6 +10,23 @@ public class PlaybackContractTest {
     private final List<Route.Point> points = List.of(new Route.Point(55.75, 37.6),
             new Route.Point(55.75, 37.61), new Route.Point(55.751, 37.61));
 
+    @Test public void publishesRepeatSettingsAndPreservesDistanceWhenUpdatingTarget() throws Exception {
+        var route = new Route(points, 2, Route.Profile.LINEAR, false, false, false, false, 55,
+                new LapSimulation.Settings(1000, 30, 6));
+        var replacement = new Route(points, 2, Route.Profile.LINEAR, false, false, false, false, 55,
+                new LapSimulation.Settings(1500, 30, 6));
+        var original = new Session("org.example.tracker", 1000, route);
+        long changeTime = 51000;
+        var restored = Session.decode(original.updatedAt(changeTime, replacement).encode());
+        assertEquals(replacement.laps, restored.route().laps);
+        var previous = route.sample(original.elapsedAt(changeTime)).point();
+        var next = restored.route().sample(restored.elapsedAt(changeTime)).point();
+        assertEquals(previous.lat(), next.lat(), 1e-9);
+        assertEquals(previous.lon(), next.lon(), 1e-9);
+        assertEquals(750, restored.route().durationSeconds(), 0);
+        assertTrue(restored.route().closed);
+    }
+
     @Test public void roundTripKeepsWaypointsAndCurveAcrossProcesses() throws Exception {
         Route curved = new Route(points, 1.5, Route.Profile.SMOOTH, true);
         Session session = new Session("dev.walk.tracker", 12345, curved);

@@ -38,7 +38,7 @@ public final class Route {
 
     public record Fix(Point point, double speedMps, double bearingDegrees) {}
 
-    private static final double RADIUS = 6371008.8;
+    static final double RADIUS = 6371008.8;
     private static final double MIN_EDGE_METERS = 0.01;
     private static final double PACE_SWING = 0.14;
     private static final double PACE_DETAIL = 0.06;
@@ -50,6 +50,8 @@ public final class Route {
     public final boolean varyPath;
     public final boolean varyPace;
     public final long seed;
+    final LapSimulation.Settings laps;
+    private final LapSimulation simulation;
     private final List<Point> geometry;
     private final double[] cumulative;
     private final double pacePhase;
@@ -65,18 +67,25 @@ public final class Route {
 
     public Route(List<Point> points, double meanMps, Profile profile, boolean roundTurns,
                  boolean closed, boolean varyPath, boolean varyPace, long seed) {
+        this(points, meanMps, profile, roundTurns, closed, varyPath, varyPace, seed, null);
+    }
+
+    Route(List<Point> points, double meanMps, Profile profile, boolean roundTurns,
+          boolean closed, boolean varyPath, boolean varyPace, long seed, LapSimulation.Settings laps) {
         if (points.size() < 2 || points.size() > 2000) throw new IllegalArgumentException("Нужно от 2 до 2000 точек");
         if (!(meanMps > 0 && meanMps <= 100)) throw new IllegalArgumentException("Скорость должна быть больше 0 и не выше 360 км/ч");
         this.points = Collections.unmodifiableList(new ArrayList<>(points));
         this.meanMps = meanMps;
         this.profile = Objects.requireNonNull(profile);
         this.roundTurns = roundTurns;
-        this.closed = closed;
+        this.closed = closed || laps != null;
         this.varyPath = varyPath;
         this.varyPace = varyPace;
         this.seed = seed;
+        this.laps = laps;
+        simulation = laps == null ? null : new LapSimulation(laps, seed);
 
-        List<Point> circuit = closed ? close(this.points) : this.points;
+        List<Point> circuit = this.closed ? close(this.points) : this.points;
         double[] edges = new double[circuit.size() - 1];
         for (int i = 0; i < edges.length; i++) {
             edges[i] = arc(circuit.get(i), circuit.get(i + 1));
@@ -85,7 +94,7 @@ public final class Route {
         }
         List<Point> shape = roundTurns ? rounded(circuit, edges) : circuit;
         long mixedSeed = seed ^ (seed >>> 32);
-        geometry = varyPath ? varied(shape, new Random(mixedSeed)) : shape;
+        geometry = laps == null && varyPath ? varied(shape, new Random(mixedSeed)) : shape;
         Random pace = varyPace ? new Random(~mixedSeed) : null;
         pacePhase = pace == null ? 0 : pace.nextDouble() * 2 * PI;
         paceDetailPhase = pace == null ? 0 : pace.nextDouble() * 2 * PI;
@@ -97,7 +106,20 @@ public final class Route {
 
     public List<Point> geometry() { return geometry; }
 
-    public double durationSeconds() { return cumulative[cumulative.length - 1] / meanMps; }
+    public double durationSeconds() { return distanceMeters() / meanMps; }
+
+    public double distanceMeters() { return laps == null ? lapMeters() : laps.meters(); }
+
+    public double lapMeters() { return cumulative[cumulative.length - 1]; }
+
+    public List<Point> displayGeometry() {
+        if (laps == null || laps.gpsMeters() == 0 && laps.meters() >= lapMeters()) return geometry;
+        double shown = min(distanceMeters(), lapMeters() * 5);
+        int steps = (int) max(1, min(2500, ceil(shown / 2)));
+        var trace = new ArrayList<Point>(steps + 1);
+        for (int i = 0; i <= steps; i++) trace.add(pointAtDistance(shown * i / steps, 0).point());
+        return trace;
+    }
 
     double progressAt(double elapsedSeconds) {
         double fraction = max(0, min(1, elapsedSeconds / durationSeconds()));
@@ -117,7 +139,9 @@ public final class Route {
     }
 
     private double pacedProgress(double progress) {
-        if (!varyPace || progress <= 0 || progress >= 1) return progress;
+        if (progress <= 0 || progress >= 1) return progress;
+        if (simulation != null) return simulation.progress(progress);
+        if (!varyPace) return progress;
         double phase = 2 * PI * progress + pacePhase;
         double detail = 6 * PI * progress + paceDetailPhase;
         return max(0, min(1, progress + PACE_SWING * (sin(phase) - sin(pacePhase)) / (2 * PI)
@@ -198,27 +222,36 @@ public final class Route {
     }
 
     public Fix sample(double elapsedSeconds) {
-        double length = cumulative[cumulative.length - 1];
         double t = max(0, elapsedSeconds / durationSeconds());
-        if (t >= 1) return new Fix(geometry.get(geometry.size() - 1), 0, 0);
+        if (t >= 1) {
+            return laps == null ? new Fix(geometry.get(geometry.size() - 1), 0, 0)
+                    : new Fix(pointAtDistance(distanceMeters(), 0).point(), 0, 0);
+        }
         double progress = profile.progress(t);
         double rate = profile.rate(t);
-        if (varyPace) {
+        if (simulation != null) {
+            rate *= simulation.rate(progress);
+        } else if (varyPace) {
             double phase = 2 * PI * progress + pacePhase;
             double detail = 6 * PI * progress + paceDetailPhase;
             rate *= 1 + PACE_SWING * cos(phase) + PACE_DETAIL * cos(detail);
         }
-        double distance = length * pacedProgress(progress);
+        return pointAtDistance(distanceMeters() * pacedProgress(progress), meanMps * rate);
+    }
+
+    private Fix pointAtDistance(double traveled, double speed) {
+        double distance = laps == null ? traveled : traveled % lapMeters();
         int index = Arrays.binarySearch(cumulative, distance);
         int segment = min(geometry.size() - 2, index >= 0 ? index : -index - 2);
         Point a = geometry.get(segment), b = geometry.get(segment + 1);
         double course = bearing(a, b);
         double arc = (distance - cumulative[segment]) / RADIUS;
         Point point = arc == 0 ? a : advance(a, course, arc);
-        return new Fix(point, meanMps * rate, (toDegrees(bearing(point, b)) + 360) % 360);
+        Point observed = simulation == null ? point : simulation.observed(point, traveled);
+        return new Fix(observed, speed, (toDegrees(bearing(point, b)) + 360) % 360);
     }
 
-    private static Point advance(Point a, double course, double arc) {
+    static Point advance(Point a, double course, double arc) {
         double lat = toRadians(a.lat);
         double north = sin(arc) * cos(course);
         double east = sin(arc) * sin(course);
