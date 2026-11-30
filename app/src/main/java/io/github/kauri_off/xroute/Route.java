@@ -70,6 +70,23 @@ public final class Route {
 
     public double durationSeconds() { return cumulative[cumulative.length - 1] / meanMps; }
 
+    double progressAt(double elapsedSeconds) {
+        double fraction = max(0, min(1, elapsedSeconds / durationSeconds()));
+        return profile.progress(fraction);
+    }
+
+    double elapsedAtProgress(double progress) {
+        if (progress <= 0) return 0;
+        if (progress >= 1) return durationSeconds();
+        double low = 0, high = 1;
+        for (int i = 0; i < 48; i++) {
+            double middle = (low + high) / 2;
+            if (profile.progress(middle) < progress) low = middle;
+            else high = middle;
+        }
+        return durationSeconds() * ((low + high) / 2);
+    }
+
     private static double arc(Point a, Point b) {
         double h = pow(sin(toRadians(b.lat - a.lat) / 2), 2)
                 + cos(toRadians(a.lat)) * cos(toRadians(b.lat)) * pow(sin(toRadians(b.lon - a.lon) / 2), 2);

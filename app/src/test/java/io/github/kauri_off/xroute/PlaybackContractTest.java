@@ -27,6 +27,26 @@ public class PlaybackContractTest {
         assertTrue(decoded.durationSeconds() < straight.durationSeconds());
     }
 
+    @Test public void liveUpdatePreservesDistanceProgressAcrossProfileAndSpeedChanges() throws Exception {
+        var original = new Session("dev.walk.tracker", 1000, new Route(points, 1, Route.Profile.LINEAR));
+        long appliedAt = 121000;
+        var updated = original.updatedAt(appliedAt, new Route(points, 2, Route.Profile.SMOOTH));
+        var decoded = Session.decode(updated.encode());
+        var before = original.route().sample(original.elapsedAt(appliedAt)).point();
+        var after = decoded.route().sample(decoded.elapsedAt(appliedAt)).point();
+        assertEquals(before.lat(), after.lat(), 1e-9);
+        assertEquals(before.lon(), after.lon(), 1e-9);
+        assertEquals(appliedAt, decoded.startMs());
+        assertTrue(decoded.offsetSeconds() > 0);
+        assertEquals(decoded.offsetSeconds() + 10, decoded.elapsedAt(appliedAt + 10000), 1e-9);
+    }
+
+    @Test(expected = IllegalStateException.class) public void cannotApplyToFinishedSession() {
+        var route = new Route(points, 1, Route.Profile.LINEAR);
+        var session = new Session("dev.walk.tracker", 1000, route);
+        session.updatedAt(1000 + (long) Math.ceil(route.durationSeconds() * 1000), route);
+    }
+
     @Test public void repeatedLegJoinIsRemoved() throws Exception {
         var result = WalkingDirections.decode("{\"trip\":{\"legs\":[{\"shape\":\"??AA\"},{\"shape\":\"AAAA\"}]}}");
         assertEquals(List.of(new Route.Point(0, 0), new Route.Point(.000001, .000001),

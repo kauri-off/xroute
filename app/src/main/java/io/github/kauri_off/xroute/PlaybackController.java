@@ -84,14 +84,18 @@ final class PlaybackController {
     }
 
     void start(Route route) {
-        if (route != null && state.canStart()) submit(route);
+        if (route != null && state.canStart()) submit(route, null);
+    }
+
+    void apply(Route route) {
+        if (route != null && state.canApply()) submit(route, state.session());
     }
 
     void stop() {
-        if (state.canStop()) submit(null);
+        if (state.canStop()) submit(null, null);
     }
 
-    private void submit(Route route) {
+    private void submit(Route route, Session expected) {
         main.removeCallbacks(refresh);
         long ticket = ++generation;
         XposedService bound = service;
@@ -103,9 +107,20 @@ final class PlaybackController {
                 if (route != null && !bound.getScope().contains(target)) {
                     throw new IllegalStateException("Приложение исключено из области действия.");
                 }
-                var edit = bound.getRemotePreferences(Session.GROUP).edit();
-                if (route == null) edit.remove(Session.KEY);
-                else edit.putString(Session.KEY, new Session(target, System.currentTimeMillis(), route).encode());
+                var preferences = bound.getRemotePreferences(Session.GROUP);
+                var edit = preferences.edit();
+                if (route == null) {
+                    edit.remove(Session.KEY);
+                } else if (expected == null) {
+                    edit.putString(Session.KEY, new Session(target, System.currentTimeMillis(), route).encode());
+                } else {
+                    String raw = preferences.getString(Session.KEY, null);
+                    Session active = raw == null ? null : Session.decode(raw);
+                    if (active == null || active.startMs() != expected.startMs() || !active.target().equals(target)) {
+                        throw new IllegalStateException("Активный маршрут изменился.");
+                    }
+                    edit.putString(Session.KEY, active.updatedAt(System.currentTimeMillis(), route).encode());
+                }
                 if (!app.commitSession(bound, edit)) throw new IllegalStateException("Vector не подтвердил запись.");
             } catch (RuntimeException | JSONException e) {
                 failure = (route == null ? "Ошибка остановки. " : "Ошибка публикации. ") + detail(e);

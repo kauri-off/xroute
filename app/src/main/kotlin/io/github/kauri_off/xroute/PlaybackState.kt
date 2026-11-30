@@ -33,7 +33,7 @@ internal data class PlaybackState private constructor(
         val next = when {
             failure.isNotEmpty() -> Phase.ERROR
             published == null -> Phase.IDLE
-            (now - published.startMs) / 1000.0 >= published.route.durationSeconds() -> Phase.FINISHED
+            published.elapsedAt(now) >= published.route.durationSeconds() -> Phase.FINISHED
             else -> Phase.PUBLISHED
         }
         return PlaybackState(next, packages, selected, scope != null, published, status, failure, now, null)
@@ -57,6 +57,9 @@ internal data class PlaybackState private constructor(
     fun busy() = phase == Phase.LOADING || phase == Phase.PUBLISHING || phase == Phase.STOPPING
     fun restart() = session != null
     fun canStart() = connected() && !busy() && target in targets
+    fun canApply() = canStart() && session?.let {
+        it.target == target && it.elapsedAt(nowMs) < it.route.durationSeconds()
+    } == true
     fun canStop() = connected() && !busy() && (session != null || phase == Phase.ERROR)
 
     fun scopeText() = when {
@@ -82,7 +85,7 @@ internal data class PlaybackState private constructor(
         val process = processText(published.target)
         val delivery = receipt?.text() ?: "Доставка точек трекеру не подтверждена"
         if (phase == Phase.FINISHED) return "Расчётное время маршрута истекло · ${published.target}\n$process\n$delivery"
-        val elapsed = clock((nowMs - published.startMs) / 1000.0)
+        val elapsed = clock(published.elapsedAt(nowMs))
         val duration = clock(published.route.durationSeconds())
         return "Опубликовано для ${published.target}\n$elapsed / $duration · $process\n$delivery"
     }

@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -37,6 +39,16 @@ class EditorPlaybackTest {
                 val fix = checkNotNull(source.sample("gps", session.startMs + 1000, 1000000000L))
                 assertTrue(fix.latitude > session.route.points.first().lat())
                 assertNull(other.sample("gps"))
+                compose.onNodeWithText("Скорость, км/ч").performTextReplacement("10")
+                clickWhenEnabled("playback-apply")
+                compose.waitUntil(5000) { framework.published()?.let { Session.decode(it).startMs > session.startMs } == true }
+                val updated = Session.decode(checkNotNull(framework.published()))
+                assertEquals(10 / 3.6, updated.route.meanMps, 0.000001)
+                assertTrue(updated.offsetSeconds > 0)
+                val oldPosition = session.route.sample(session.elapsedAt(updated.startMs)).point()
+                val newPosition = updated.route.sample(updated.offsetSeconds).point()
+                assertEquals(oldPosition.lat(), newPosition.lat(), 0.00000001)
+                assertEquals(oldPosition.lon(), newPosition.lon(), 0.00000001)
                 screen.recreate()
                 compose.waitUntil(5000) {
                     runCatching {
