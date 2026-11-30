@@ -2,9 +2,11 @@ package io.github.kauri_off.xroute
 
 import android.content.Context
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
@@ -19,7 +21,7 @@ import org.junit.runner.RunWith
 class EditorPlaybackTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun publishesEditedDraftThenStopsThroughServiceBinder() {
+    @Test fun publishesEditedDraftThenStopsInFullscreenThroughServiceBinder() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val framework = TestFramework()
         framework.bind(context)
@@ -39,7 +41,9 @@ class EditorPlaybackTest {
                 val fix = checkNotNull(source.sample("gps", session.startMs + 1000, 1000000000L))
                 assertTrue(fix.latitude > session.route.points.first().lat())
                 assertNull(other.sample("gps"))
+                compose.onNodeWithText("Настройки").performClick()
                 compose.onNodeWithText("Скорость, км/ч").performTextReplacement("10")
+                compose.onNodeWithText("Закрыть").performScrollTo().performClick()
                 clickWhenEnabled("playback-apply")
                 compose.waitUntil(5000) { framework.published()?.let { Session.decode(it).startMs > session.startMs } == true }
                 val updated = Session.decode(checkNotNull(framework.published()))
@@ -49,6 +53,9 @@ class EditorPlaybackTest {
                 val newPosition = updated.route.sample(updated.offsetSeconds).point()
                 assertEquals(oldPosition.lat(), newPosition.lat(), 0.00000001)
                 assertEquals(oldPosition.lon(), newPosition.lon(), 0.00000001)
+                screen.clickMapControl("На весь экран")
+                compose.onNodeWithTag("playback-progress").assertIsDisplayed()
+                compose.onNodeWithTag("playback-stop").assertIsDisplayed()
                 screen.recreate()
                 compose.waitUntil(5000) {
                     runCatching {

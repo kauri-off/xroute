@@ -14,7 +14,8 @@ internal class EditorModel(application: Application) : AndroidViewModel(applicat
     val store = DraftStore(application)
     var draft by mutableStateOf(store.read())
         private set
-    val route by derivedStateOf { runCatching { draft.buildRoute() }.getOrNull() }
+    var route by mutableStateOf(runCatching { draft.buildRoute() }.getOrNull())
+        private set
     var previewProgress by mutableFloatStateOf(0f)
     var dragging by mutableStateOf(false)
     var preview by mutableStateOf(false)
@@ -46,6 +47,7 @@ internal class EditorModel(application: Application) : AndroidViewModel(applicat
     fun edit(next: Draft) {
         if (next.points != draft.points || next.waypoints != draft.waypoints) cancelDirections()
         draft = next
+        route = runCatching { next.buildRoute() }.getOrNull()
         preview = false
         if (!routing) message = ""
     }

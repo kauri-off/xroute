@@ -16,8 +16,14 @@ internal fun EditorDialogs(
     name: String, setName: (String) -> Unit, show: (EditorDialog?) -> Unit
 ) {
     val draft = model.draft
-    val close = { show(null) }
+    val close = {
+        when (type) {
+            EditorDialog.TARGET, EditorDialog.PROFILE -> show(EditorDialog.SETTINGS)
+            else -> show(null)
+        }
+    }
     val title = when (type) {
+        EditorDialog.SETTINGS -> error("Settings has its own layout")
         EditorDialog.POINTS -> "Точки маршрута"
         EditorDialog.DELETE -> "Удаление точек"
         EditorDialog.CLEAR -> "Удалить все точки из текущего маршрута?"
@@ -28,7 +34,12 @@ internal fun EditorDialogs(
         EditorDialog.LIBRARY -> "Сохранённые маршруты"
         EditorDialog.DELETE_SAVE -> "Удалить сохранение «$name»?"
     }
-    val dismiss = { if (type == EditorDialog.DELETE_SAVE) show(EditorDialog.LIBRARY) else close() }
+    val dismiss = {
+        when (type) {
+            EditorDialog.DELETE_SAVE, EditorDialog.SAVE, EditorDialog.OVERWRITE -> show(EditorDialog.LIBRARY)
+            else -> close()
+        }
+    }
     AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = {
         when (type) {
             EditorDialog.POINTS -> Column {
@@ -85,6 +96,10 @@ internal fun EditorDialogs(
         }
     }, confirmButton = {
         when (type) {
+            EditorDialog.LIBRARY -> Button(enabled = model.route != null && !model.dragging, onClick = {
+                setName("")
+                show(EditorDialog.SAVE)
+            }) { Text("Сохранить…") }
             EditorDialog.DELETE_SAVE -> Button(onClick = { model.deleteSave(name); show(EditorDialog.LIBRARY) }) { Text("Удалить") }
             EditorDialog.CLEAR -> Button(onClick = { model.delete(true); close() }) { Text("Удалить все") }
             EditorDialog.SAVE, EditorDialog.OVERWRITE -> Button(enabled = name.isNotBlank(), onClick = {

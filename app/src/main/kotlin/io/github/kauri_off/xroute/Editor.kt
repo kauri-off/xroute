@@ -53,6 +53,12 @@ class Editor : ComponentActivity(), EditorMap.Listener {
         }
     }
 
+    override fun cancelDrag() {
+        model.dragging = false
+        val route = model.route
+        map.renderLine((route?.geometry() ?: model.draft.points).map(Route.Point::geoPoint), route != null)
+    }
+
     override fun onResume() {
         super.onResume()
         map.onResume()

@@ -43,6 +43,7 @@ final class EditorMap {
         void tap(GeoPoint point);
         void select(int index);
         void drag(int index, GeoPoint point, boolean finished);
+        void cancelDrag();
     }
 
     final FrameLayout view;
@@ -50,7 +51,8 @@ final class EditorMap {
     private final MapView map;
     private final TextView summary, hint;
     private final Polyline border, line;
-    private final PreviewMarker preview = new PreviewMarker();
+    private final PositionMarker preview = new PositionMarker(0xff926000);
+    private final PositionMarker delivery = new PositionMarker(0xff17488c);
     private final ArrayList<Marker> markers = new ArrayList<>();
     private final EditorStyle style;
     private final Listener listener;
@@ -190,7 +192,7 @@ final class EditorMap {
 
 
     void renderPoints(List<GeoPoint> points, int selected) {
-        ArrayList<Overlay> overlays = new ArrayList<>(points.size() + 1);
+        ArrayList<Overlay> overlays = new ArrayList<>(points.size() + 2);
         markers.clear();
         boolean dense = points.size() > 45;
         for (int i = 0; i < points.size(); i++) {
@@ -199,8 +201,8 @@ final class EditorMap {
                 @Override public boolean onTouchEvent(MotionEvent event, MapView view) {
                     if (event.getActionMasked() == MotionEvent.ACTION_CANCEL && mIsDragged) {
                         mIsDragged = false;
-                        listener.drag(index, getPosition(), true);
-                        return true;
+                        setPosition(points.get(index));
+                        listener.cancelDrag();
                     }
                     return super.onTouchEvent(event, view);
                 }
@@ -235,6 +237,7 @@ final class EditorMap {
         }
         if (selected >= 0) overlays.add(markers.get(selected));
         overlays.add(preview);
+        overlays.add(delivery);
         map.getOverlays().subList(3, map.getOverlays().size()).clear();
         map.getOverlays().addAll(overlays);
         map.invalidate();
@@ -250,7 +253,7 @@ final class EditorMap {
             Marker marker = markers.get(index);
             marker.setIcon(new Pin(index, true, dense));
             map.getOverlays().remove(marker);
-            map.getOverlays().add(map.getOverlays().size() - 1, marker);
+            map.getOverlays().add(map.getOverlays().size() - 2, marker);
         }
         map.invalidate();
     }
@@ -275,6 +278,11 @@ final class EditorMap {
 
     void showPreview(Route.Fix fix) {
         preview.fix = fix;
+        map.invalidate();
+    }
+
+    void showDelivery(Route.Fix fix) {
+        delivery.fix = fix;
         map.invalidate();
     }
 
@@ -336,11 +344,14 @@ final class EditorMap {
     void onPause() { map.onPause(); }
     void onDestroy() { map.onDetach(); }
 
-    private final class PreviewMarker extends Overlay {
+    private final class PositionMarker extends Overlay {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path arrow = new Path();
         private final Point screen = new Point();
+        private final int color;
         private Route.Fix fix;
+
+        PositionMarker(int color) { this.color = color; }
 
         @Override public void draw(Canvas canvas, Projection projection) {
             if (fix == null) return;
@@ -349,7 +360,7 @@ final class EditorMap {
             canvas.translate(screen.x, screen.y);
             paint.setColor(Color.WHITE);
             canvas.drawCircle(0, 0, style.dp(14), paint);
-            paint.setColor(0xff123b36);
+            paint.setColor(color);
             canvas.drawCircle(0, 0, style.dp(11), paint);
             if (fix.speedMps() > 0) {
                 canvas.rotate((float) fix.bearingDegrees());
