@@ -105,6 +105,21 @@ private fun EditorControls(model: EditorModel, state: PlaybackState, modifier: M
                 Text("Скруглять повороты")
                 Switch(draft.round, { model.edit(draft.copy(round = it)) })
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Замкнуть маршрут")
+                Switch(draft.closed, { model.edit(draft.copy(closed = it)) })
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Вариация траектории")
+                Switch(draft.varyPath, { model.edit(draft.copy(varyPath = it)) })
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Вариация темпа")
+                Switch(draft.varyPace, { model.edit(draft.copy(varyPace = it)) })
+            }
+            if (draft.varyPath || draft.varyPace) TextButton(onClick = {
+                model.edit(draft.copy(seed = kotlin.random.Random.nextLong()))
+            }) { Text("Обновить вариации") }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = model::buildWalkingRoute, enabled = !model.routing && !model.dragging &&
                     draft.points.size in 2..WalkingDirections.MAX_WAYPOINTS) { Text(if (model.routing) "Строим…" else "По дорожкам") }

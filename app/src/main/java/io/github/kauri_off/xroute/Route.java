@@ -1,7 +1,11 @@
 package io.github.kauri_off.xroute;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
+import java.util.Random;
 
 import static java.lang.Math.*;
 
@@ -35,31 +39,56 @@ public final class Route {
     public record Fix(Point point, double speedMps, double bearingDegrees) {}
 
     private static final double RADIUS = 6371008.8;
+    private static final double MIN_EDGE_METERS = 0.01;
+    private static final double PACE_SWING = 0.14;
+    private static final double PACE_DETAIL = 0.06;
     public final List<Point> points;
     public final double meanMps;
     public final Profile profile;
     public final boolean roundTurns;
+    public final boolean closed;
+    public final boolean varyPath;
+    public final boolean varyPace;
+    public final long seed;
     private final List<Point> geometry;
     private final double[] cumulative;
+    private final double pacePhase;
+    private final double paceDetailPhase;
 
     public Route(List<Point> points, double meanMps, Profile profile) {
         this(points, meanMps, profile, false);
     }
 
     public Route(List<Point> points, double meanMps, Profile profile, boolean roundTurns) {
+        this(points, meanMps, profile, roundTurns, false, false, false, 0);
+    }
+
+    public Route(List<Point> points, double meanMps, Profile profile, boolean roundTurns,
+                 boolean closed, boolean varyPath, boolean varyPace, long seed) {
         if (points.size() < 2 || points.size() > 2000) throw new IllegalArgumentException("Нужно от 2 до 2000 точек");
         if (!(meanMps > 0 && meanMps <= 100)) throw new IllegalArgumentException("Скорость должна быть больше 0 и не выше 360 км/ч");
-        this.points = java.util.Collections.unmodifiableList(new java.util.ArrayList<>(points));
+        this.points = Collections.unmodifiableList(new ArrayList<>(points));
         this.meanMps = meanMps;
-        this.profile = java.util.Objects.requireNonNull(profile);
+        this.profile = Objects.requireNonNull(profile);
         this.roundTurns = roundTurns;
-        double[] edges = new double[points.size() - 1];
+        this.closed = closed;
+        this.varyPath = varyPath;
+        this.varyPace = varyPace;
+        this.seed = seed;
+
+        List<Point> circuit = closed ? close(this.points) : this.points;
+        double[] edges = new double[circuit.size() - 1];
         for (int i = 0; i < edges.length; i++) {
-            edges[i] = arc(points.get(i), points.get(i + 1));
-            if (edges[i] * RADIUS < 0.01 || PI - edges[i] < 1e-7)
+            edges[i] = arc(circuit.get(i), circuit.get(i + 1));
+            if (edges[i] * RADIUS < MIN_EDGE_METERS || PI - edges[i] < 1e-7)
                 throw new IllegalArgumentException("Уточните соседние точки маршрута");
         }
-        geometry = roundTurns ? rounded(this.points, edges) : this.points;
+        List<Point> shape = roundTurns ? rounded(circuit, edges) : circuit;
+        long mixedSeed = seed ^ (seed >>> 32);
+        geometry = varyPath ? varied(shape, new Random(mixedSeed)) : shape;
+        Random pace = varyPace ? new Random(~mixedSeed) : null;
+        pacePhase = pace == null ? 0 : pace.nextDouble() * 2 * PI;
+        paceDetailPhase = pace == null ? 0 : pace.nextDouble() * 2 * PI;
         cumulative = new double[geometry.size()];
         for (int i = 1; i < geometry.size(); i++)
             cumulative[i] = cumulative[i - 1] + arc(geometry.get(i - 1), geometry.get(i)) * RADIUS;
@@ -72,7 +101,7 @@ public final class Route {
 
     double progressAt(double elapsedSeconds) {
         double fraction = max(0, min(1, elapsedSeconds / durationSeconds()));
-        return profile.progress(fraction);
+        return pacedProgress(profile.progress(fraction));
     }
 
     double elapsedAtProgress(double progress) {
@@ -81,10 +110,28 @@ public final class Route {
         double low = 0, high = 1;
         for (int i = 0; i < 48; i++) {
             double middle = (low + high) / 2;
-            if (profile.progress(middle) < progress) low = middle;
+            if (pacedProgress(profile.progress(middle)) < progress) low = middle;
             else high = middle;
         }
         return durationSeconds() * ((low + high) / 2);
+    }
+
+    private double pacedProgress(double progress) {
+        if (!varyPace || progress <= 0 || progress >= 1) return progress;
+        double phase = 2 * PI * progress + pacePhase;
+        double detail = 6 * PI * progress + paceDetailPhase;
+        return max(0, min(1, progress + PACE_SWING * (sin(phase) - sin(pacePhase)) / (2 * PI)
+                + PACE_DETAIL * (sin(detail) - sin(paceDetailPhase)) / (6 * PI)));
+    }
+
+    private static List<Point> close(List<Point> points) {
+        Point start = points.get(0);
+        Point finish = points.get(points.size() - 1);
+        if (start.equals(finish)) return points;
+        var circuit = new ArrayList<>(points);
+        if (arc(start, finish) * RADIUS < MIN_EDGE_METERS) circuit.set(circuit.size() - 1, start);
+        else circuit.add(start);
+        return Collections.unmodifiableList(circuit);
     }
 
     private static double arc(Point a, Point b) {
@@ -94,7 +141,7 @@ public final class Route {
     }
 
     private static List<Point> rounded(List<Point> points, double[] edges) {
-        var shape = new java.util.ArrayList<Point>();
+        var shape = new ArrayList<Point>();
         shape.add(points.get(0));
         for (int i = 1; i < points.size() - 1; i++) {
             Point corner = points.get(i);
@@ -111,7 +158,31 @@ public final class Route {
             shape.add(exit);
         }
         shape.add(points.get(points.size() - 1));
-        return java.util.Collections.unmodifiableList(shape);
+        return Collections.unmodifiableList(shape);
+    }
+
+    private static List<Point> varied(List<Point> points, Random random) {
+        var shape = new ArrayList<Point>();
+        shape.add(points.get(0));
+        for (int i = 1; i < points.size(); i++) {
+            Point a = points.get(i - 1), b = points.get(i);
+            double meters = arc(a, b) * RADIUS;
+            if (meters >= MIN_EDGE_METERS) {
+                int steps = min(3, 1 + (int) (meters / 20));
+                double limit = min(4, meters * 0.05);
+                double phase = random.nextDouble() * 2 * PI;
+                double detailPhase = random.nextDouble() * 2 * PI;
+                for (int step = 1; step <= steps; step++) {
+                    double fraction = (double) step / (steps + 1);
+                    double offset = limit * sin(PI * fraction) * (0.7 * sin(PI * fraction + phase)
+                            + 0.3 * sin(3 * PI * fraction + detailPhase));
+                    Point center = interpolate(a, b, fraction);
+                    shape.add(advance(center, bearing(center, b) + PI / 2, offset / RADIUS));
+                }
+            }
+            shape.add(b);
+        }
+        return Collections.unmodifiableList(shape);
     }
 
     private static Point interpolate(Point a, Point b, double fraction) {
@@ -128,16 +199,23 @@ public final class Route {
 
     public Fix sample(double elapsedSeconds) {
         double length = cumulative[cumulative.length - 1];
-        double t = max(0, elapsedSeconds * meanMps / length);
+        double t = max(0, elapsedSeconds / durationSeconds());
         if (t >= 1) return new Fix(geometry.get(geometry.size() - 1), 0, 0);
-        double distance = length * profile.progress(t);
+        double progress = profile.progress(t);
+        double rate = profile.rate(t);
+        if (varyPace) {
+            double phase = 2 * PI * progress + pacePhase;
+            double detail = 6 * PI * progress + paceDetailPhase;
+            rate *= 1 + PACE_SWING * cos(phase) + PACE_DETAIL * cos(detail);
+        }
+        double distance = length * pacedProgress(progress);
         int index = Arrays.binarySearch(cumulative, distance);
         int segment = min(geometry.size() - 2, index >= 0 ? index : -index - 2);
         Point a = geometry.get(segment), b = geometry.get(segment + 1);
         double course = bearing(a, b);
         double arc = (distance - cumulative[segment]) / RADIUS;
-        Point point = advance(a, course, arc);
-        return new Fix(point, meanMps * profile.rate(t), (toDegrees(bearing(point, b)) + 360) % 360);
+        Point point = arc == 0 ? a : advance(a, course, arc);
+        return new Fix(point, meanMps * rate, (toDegrees(bearing(point, b)) + 360) % 360);
     }
 
     private static Point advance(Point a, double course, double arc) {
