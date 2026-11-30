@@ -10,6 +10,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -48,6 +49,46 @@ public class PlaybackControllerTest {
             instrumentation.runOnMainSync(controller::stop);
             await(PlaybackState.Phase.STOPPING);
             await(PlaybackState.Phase.IDLE);
+            assertNull(framework.published());
+        } finally {
+            instrumentation.runOnMainSync(controller::pause);
+        }
+    }
+
+    @Test public void stopsExcludedTargetButDoesNotTreatUnreadableScopeAsEmpty() throws Exception {
+        var scope = new AtomicReference<>(List.of(TestFramework.TRACKER));
+        var readFails = new AtomicBoolean();
+        var framework = new TestFramework() {
+            @Override public List<String> getScope() {
+                if (readFails.get()) throw new IllegalStateException("Scope unavailable");
+                return scope.get();
+            }
+        };
+        framework.bind(app);
+        instrumentation.runOnMainSync(controller::resume);
+        try {
+            await(PlaybackState.Phase.IDLE);
+            instrumentation.runOnMainSync(() -> controller.start(route));
+            var published = await(PlaybackState.Phase.PUBLISHED).session();
+            assertNotNull(published);
+            readFails.set(true);
+            PlaybackState unreadable;
+            do {
+                unreadable = await(PlaybackState.Phase.PUBLISHED);
+            } while (unreadable.scopeKnown());
+            assertNotNull(framework.published());
+
+            scope.set(List.of());
+            readFails.set(false);
+            var stopped = await(PlaybackState.Phase.IDLE);
+            assertTrue(stopped.scopeStopped());
+            assertNull(stopped.receipt());
+            assertNull(framework.published());
+
+            scope.set(List.of(TestFramework.TRACKER));
+            var restored = await(PlaybackState.Phase.IDLE);
+            if (restored.targets().isEmpty()) restored = await(PlaybackState.Phase.IDLE);
+            assertTrue(restored.canStart());
             assertNull(framework.published());
         } finally {
             instrumentation.runOnMainSync(controller::pause);

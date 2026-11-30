@@ -16,7 +16,7 @@ public final class Companion extends Application implements XposedServiceHelper.
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Set<Runnable> listeners = new HashSet<>();
     final ExecutorService vector = Executors.newSingleThreadExecutor();
-    private XposedService service;
+    private volatile XposedService service;
     private XposedService unconfirmed;
 
     @Override public void onCreate() {
