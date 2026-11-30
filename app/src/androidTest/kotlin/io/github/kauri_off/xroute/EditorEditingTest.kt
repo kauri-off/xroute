@@ -1,10 +1,12 @@
 package io.github.kauri_off.xroute
 
 import android.content.Context
+import android.graphics.Rect
 import android.os.SystemClock
 import android.view.MotionEvent
 import androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -43,6 +45,14 @@ class EditorEditingTest {
                 compose.onNodeWithText("Сохранить…").performClick()
                 compose.onNodeWithText("Название маршрута").performTextInput(name)
                 compose.onNodeWithText("Сохранить").performClick()
+                compose.onNodeWithText("Сохранения").performClick()
+                compose.onNodeWithText("Сохранить…").performClick()
+                compose.onNodeWithText("Название маршрута").performTextInput(name)
+                compose.onNodeWithText("Сохранить").performClick()
+                compose.onNodeWithText("Отмена").performClick()
+                compose.onNodeWithText("Название маршрута").assertTextContains(name)
+                compose.onNodeWithText("Закрыть").performClick()
+                compose.onNodeWithText("Закрыть").performClick()
                 compose.waitUntil(5000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Удалить ▾")).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("Удалить ▾").performClick()
                 compose.onNodeWithText("Удалить все точки…").performClick()
@@ -164,6 +174,9 @@ class EditorEditingTest {
 internal fun ActivityScenario<Editor>.clickMapControl(label: String) {
     onActivity { activity ->
         val control = activity.window.decorView.allViews.first { it.contentDescription == label }
+        val visible = Rect()
+        assertTrue("$label is clipped", control.getGlobalVisibleRect(visible) &&
+            visible.width() == control.width && visible.height() == control.height)
         assertTrue(control.performClick())
     }
 }

@@ -51,8 +51,8 @@ final class EditorMap {
     private final MapView map;
     private final TextView summary, hint;
     private final Polyline border, line;
-    private final PositionMarker preview = new PositionMarker(0xff926000);
-    private final PositionMarker delivery = new PositionMarker(0xff17488c);
+    private final PositionMarker preview = new PositionMarker(0xff926000, false);
+    private final PositionMarker delivery = new PositionMarker(0xff17488c, true);
     private final ArrayList<Marker> markers = new ArrayList<>();
     private final EditorStyle style;
     private final Listener listener;
@@ -137,14 +137,18 @@ final class EditorMap {
         creditParams.bottomMargin = style.dp(7);
         view.addView(attribution, creditParams);
         view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            boolean compact = bottom - top < style.dp(230);
+            int height = bottom - top;
+            boolean compact = height < style.dp(230);
+            boolean shortMap = height < style.dp(110);
             boolean horizontal = tools.getOrientation() == LinearLayout.HORIZONTAL;
-            if (compact == horizontal) return;
+            if (compact == horizontal && shortMap == (summary.getVisibility() == View.GONE)) return;
+            summary.setVisibility(shortMap ? View.GONE : View.VISIBLE);
+            hint.setVisibility(shortMap || hint.getText().length() == 0 ? View.GONE : View.VISIBLE);
             tools.setOrientation(compact ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
             toolsParams.width = compact ? -2 : style.dp(48);
-            toolsParams.gravity = (compact ? Gravity.BOTTOM : Gravity.TOP) | Gravity.END;
+            toolsParams.gravity = (compact && !shortMap ? Gravity.BOTTOM : Gravity.TOP) | Gravity.END;
             toolsParams.topMargin = compact ? 0 : style.dp(10);
-            toolsParams.bottomMargin = compact ? style.dp(40) : 0;
+            toolsParams.bottomMargin = compact && !shortMap ? style.dp(40) : 0;
             tools.setLayoutParams(toolsParams);
             for (int i = 0; i < tools.getChildCount(); i++) {
                 View child = tools.getChildAt(i);
@@ -272,7 +276,7 @@ final class EditorMap {
 
     void hint(String value) {
         if (!value.contentEquals(hint.getText())) hint.setText(value);
-        int visibility = value.isEmpty() ? View.GONE : View.VISIBLE;
+        int visibility = value.isEmpty() || view.getHeight() < style.dp(110) ? View.GONE : View.VISIBLE;
         if (visibility != hint.getVisibility()) hint.setVisibility(visibility);
     }
 
@@ -349,9 +353,13 @@ final class EditorMap {
         private final Path arrow = new Path();
         private final Point screen = new Point();
         private final int color;
+        private final boolean ring;
         private Route.Fix fix;
 
-        PositionMarker(int color) { this.color = color; }
+        PositionMarker(int color, boolean ring) {
+            this.color = color;
+            this.ring = ring;
+        }
 
         @Override public void draw(Canvas canvas, Projection projection) {
             if (fix == null) return;
@@ -359,6 +367,16 @@ final class EditorMap {
             canvas.save();
             canvas.translate(screen.x, screen.y);
             paint.setColor(Color.WHITE);
+            if (ring) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(style.dp(5));
+                canvas.drawCircle(0, 0, style.dp(18), paint);
+                paint.setColor(color);
+                paint.setStrokeWidth(style.dp(3));
+                canvas.drawCircle(0, 0, style.dp(18), paint);
+                canvas.restore();
+                return;
+            }
             canvas.drawCircle(0, 0, style.dp(14), paint);
             paint.setColor(color);
             canvas.drawCircle(0, 0, style.dp(11), paint);

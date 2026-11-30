@@ -36,7 +36,8 @@ internal fun EditorDialogs(
     }
     val dismiss = {
         when (type) {
-            EditorDialog.DELETE_SAVE, EditorDialog.SAVE, EditorDialog.OVERWRITE -> show(EditorDialog.LIBRARY)
+            EditorDialog.DELETE_SAVE, EditorDialog.SAVE -> show(EditorDialog.LIBRARY)
+            EditorDialog.OVERWRITE -> show(EditorDialog.SAVE)
             else -> close()
         }
     }
@@ -108,7 +109,7 @@ internal fun EditorDialogs(
             }) { Text(if (type == EditorDialog.OVERWRITE) "Заменить" else "Сохранить") }
             else -> Unit
         }
-    }, dismissButton = { TextButton(onClick = dismiss) { Text(if (type == EditorDialog.DELETE_SAVE) "Отмена" else "Закрыть") } })
+    }, dismissButton = { TextButton(onClick = dismiss) { Text(if (type == EditorDialog.DELETE_SAVE || type == EditorDialog.OVERWRITE) "Отмена" else "Закрыть") } })
 }
 
 @Composable

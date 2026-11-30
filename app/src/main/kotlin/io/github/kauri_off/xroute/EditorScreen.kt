@@ -38,23 +38,26 @@ internal fun EditorScreen(model: EditorModel, map: EditorMap, expanded: Boolean)
     MaterialTheme(colorScheme = palette) {
         Surface(modifier = Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 10.dp)) {
-                val shortcutsHeight = maxHeight * .32f
-                val playbackHeight = maxHeight * .45f
-                Column(Modifier.fillMaxSize().padding(vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FlowRow(Modifier.fillMaxWidth().heightIn(max = shortcutsHeight)
-                        .verticalScroll(rememberScrollState())) {
-                        if (!expanded) {
-                            TextButton(onClick = { dialog = EditorDialog.SETTINGS }) { Text("Настройки") }
-                            TextButton(onClick = { dialog = EditorDialog.LIBRARY }) { Text("Сохранения") }
+                if (maxWidth >= 420.dp && maxHeight < 360.dp) {
+                    Row(Modifier.fillMaxSize().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AndroidView(factory = { map.view }, modifier = Modifier.weight(3f).fillMaxHeight())
+                        Column(Modifier.weight(2f).fillMaxHeight().verticalScroll(rememberScrollState())) {
+                            PlaybackControls(model, state, Modifier)
+                            EditorShortcuts(model.draft.selected, expanded, Modifier) { dialog = it }
                         }
-                        TextButton(onClick = { dialog = EditorDialog.POINTS }) {
-                            Text(if (model.draft.selected < 0) "Точки" else "Точка ${model.draft.selected + 1} ▾")
-                        }
-                        TextButton(enabled = model.draft.selected >= 0, onClick = { dialog = EditorDialog.DELETE }) { Text("Удалить ▾") }
                     }
-                    AndroidView(factory = { map.view }, modifier = Modifier.fillMaxWidth().weight(1f))
-                    PlaybackControls(model, state, Modifier.heightIn(max = playbackHeight))
+                } else {
+                    val shortcutsHeight = maxHeight * .32f
+                    val playbackHeight = maxHeight * .45f
+                    Column(Modifier.fillMaxSize().padding(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        EditorShortcuts(model.draft.selected, expanded,
+                            Modifier.heightIn(max = shortcutsHeight).verticalScroll(rememberScrollState())) { dialog = it }
+                        AndroidView(factory = { map.view }, modifier = Modifier.fillMaxWidth().weight(1f))
+                        PlaybackControls(model, state,
+                            Modifier.heightIn(max = playbackHeight).verticalScroll(rememberScrollState()))
+                    }
                 }
             }
         }
@@ -65,6 +68,20 @@ internal fun EditorScreen(model: EditorModel, map: EditorMap, expanded: Boolean)
                 EditorDialogs(type, model, map, state, name, { name = it }, { dialog = it })
             }
         }
+    }
+}
+
+@Composable
+private fun EditorShortcuts(selected: Int, expanded: Boolean, modifier: Modifier, show: (EditorDialog) -> Unit) {
+    FlowRow(modifier.fillMaxWidth()) {
+        if (!expanded) {
+            TextButton(onClick = { show(EditorDialog.SETTINGS) }) { Text("Настройки") }
+            TextButton(onClick = { show(EditorDialog.LIBRARY) }) { Text("Сохранения") }
+        }
+        TextButton(onClick = { show(EditorDialog.POINTS) }) {
+            Text(if (selected < 0) "Точки" else "Точка ${selected + 1} ▾")
+        }
+        TextButton(enabled = selected >= 0, onClick = { show(EditorDialog.DELETE) }) { Text("Удалить ▾") }
     }
 }
 
@@ -131,8 +148,7 @@ private fun RouteOption(label: String, checked: Boolean, onCheckedChange: (Boole
 @Composable
 private fun PlaybackControls(model: EditorModel, state: PlaybackState, modifier: Modifier) {
     val ready = model.route != null && !model.dragging
-    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             itemVerticalAlignment = Alignment.CenterVertically) {
             Button(modifier = Modifier.testTag("playback-start"), enabled = ready && state.canStart(),
@@ -157,17 +173,9 @@ private fun PlaybackControls(model: EditorModel, state: PlaybackState, modifier:
             val length = session.route.durationSeconds()
             val elapsed = session.elapsedAt(state.nowMs)
             val progress = (elapsed / length).toFloat()
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                LinearProgressIndicator(progress = { progress }, modifier = Modifier.weight(1f).testTag("playback-progress"))
-                Text("${duration(elapsed)} / ${duration(length)}", style = MaterialTheme.typography.bodySmall)
-            }
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().testTag("playback-progress"))
         }
-        if (session == null || state.busy() || state.error.isNotEmpty() || state.phase == PlaybackState.Phase.FINISHED) {
-            Text(state.sessionText(), style = MaterialTheme.typography.bodySmall)
-        } else {
-            Text(session.target, style = MaterialTheme.typography.bodySmall)
-        }
+        Text(state.sessionText(), style = MaterialTheme.typography.bodySmall)
         if (model.preview) LinearProgressIndicator(progress = { model.previewProgress },
             modifier = Modifier.fillMaxWidth().testTag("preview-progress"), color = Color(0xff926000))
         if (model.message.isNotEmpty()) Text(model.message, style = MaterialTheme.typography.bodySmall)
