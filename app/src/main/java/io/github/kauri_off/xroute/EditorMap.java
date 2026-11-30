@@ -263,6 +263,13 @@ final class EditorMap {
     }
 
     void renderLine(List<GeoPoint> geometry, boolean geodesic) {
+        renderLine(geometry, geodesic, false);
+    }
+
+    void renderLine(List<GeoPoint> geometry, boolean geodesic, boolean nearbyTracks) {
+        border.getOutlinePaint().setStrokeWidth(style.dp(nearbyTracks ? 2.5f : 8));
+        line.getOutlinePaint().setStrokeWidth(style.dp(nearbyTracks ? 1.5f : 4));
+        line.getOutlinePaint().setAlpha(nearbyTracks ? 200 : 255);
         border.setGeodesic(geodesic);
         line.setGeodesic(geodesic);
         border.setPoints(geometry);

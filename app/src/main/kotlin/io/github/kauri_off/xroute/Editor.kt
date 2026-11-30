@@ -55,8 +55,7 @@ class Editor : ComponentActivity(), EditorMap.Listener {
 
     override fun cancelDrag() {
         model.dragging = false
-        val route = model.route
-        map.renderLine((route?.geometry() ?: model.draft.points).map(Route.Point::geoPoint), route != null)
+        map.renderDraft(model.draft, model.route)
     }
 
     override fun onResume() {
@@ -86,6 +85,11 @@ class Editor : ComponentActivity(), EditorMap.Listener {
         map.onDestroy()
         super.onDestroy()
     }
+}
+
+internal fun EditorMap.renderDraft(draft: Draft, route: Route?) {
+    val geometry = route?.displayGeometry() ?: draft.points
+    renderLine(geometry.map(Route.Point::geoPoint), route != null, (route?.laps?.gpsMeters() ?: 0.0) > 0)
 }
 
 internal fun Route.Point.geoPoint() = GeoPoint(lat(), lon())
