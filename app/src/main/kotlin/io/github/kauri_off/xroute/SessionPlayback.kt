@@ -81,8 +81,8 @@ internal class SessionPlayback(
     }
 
     private fun sample(session: Session?, provider: String, wallTime: Long, elapsedRealtime: Long): Location? {
-        if (session == null || wallTime < session.startMs) return null
-        val fix = session.route.sample(session.elapsedAt(wallTime))
+        if (session == null) return null
+        val fix = session.route.sample(session.elapsedAt(wallTime.coerceAtLeast(session.startMs)))
         return Location(provider).apply {
             latitude = fix.point().lat()
             longitude = fix.point().lon()

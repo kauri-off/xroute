@@ -20,6 +20,7 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.rule.GrantPermissionRule;
+import com.google.android.gms.location.Granularity;
 import com.google.android.gms.location.LocationCallback;
 import com.google.android.gms.location.LocationResult;
 import com.google.android.gms.location.LocationServices;
@@ -32,6 +33,7 @@ import io.github.libxposed.api.XposedInterface.HookHandle;
 import io.github.libxposed.api.XposedInterface.Hooker;
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam;
+import io.github.libxposed.api.error.HookFailedError;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -72,6 +74,10 @@ public class ModuleEntryTest {
 
     @Before public void publish() throws Exception {
         start = System.currentTimeMillis() - 10_000;
+        publishRoute();
+    }
+
+    private void publishRoute() throws Exception {
         assertTrue(preferences.edit().putString(Session.KEY, new Session(TARGET, start, route).encode()).commit());
     }
 
@@ -87,6 +93,20 @@ public class ModuleEntryTest {
         var secondary = load(TARGET, false);
         assertTrue(secondary.hooks.isEmpty());
         assertEquals(0, secondary.preferencesReads);
+    }
+
+    @Test public void queuedFixUsesPublishedRouteOffset() throws Exception {
+        double offset = 30;
+        var session = new Session(TARGET, start, route, offset);
+        assertTrue(preferences.edit().putString(Session.KEY, session.encode()).commit());
+        var source = new SessionPlayback(TARGET, preferences, error -> fail(error.toString()));
+        Location fix = source.snapshot().sample(GPS, start - 1_000, 1_000_000_000L);
+        assertNotNull(fix);
+        var expected = route.sample(offset).point();
+        assertEquals(expected.lat(), fix.getLatitude(), 1e-9);
+        assertEquals(expected.lon(), fix.getLongitude(), 1e-9);
+        assertEquals(start - 1_000, fix.getTime());
+        assertEquals(1_000_000_000L, fix.getElapsedRealtimeNanos());
     }
 
     @Test public void androidLastAndListenerDeliveryUseRuntimeSignatures() throws Throwable {
@@ -108,8 +128,9 @@ public class ModuleEntryTest {
             return null;
         }, context);
 
-        Location first = fix(GPS, start + 1_000, 1_000_000_000L);
+        Location first = fix(GPS, start - 1_000, 1_000_000_000L);
         Location second = fix(GPS, start + 2_000, 2_000_000_000L);
+        List<Location> originals = Build.VERSION.SDK_INT >= 31 ? Arrays.asList(first, second) : Collections.singletonList(first);
         Method last = LocationManager.class.getMethod("getLastKnownLocation", String.class);
         assertRouteLast((Location) framework.dispatch(last, manager, (receiver, args) -> first, GPS));
         assertRouteLast((Location) framework.dispatch(last, manager, (receiver, args) -> null, GPS));
@@ -127,8 +148,7 @@ public class ModuleEntryTest {
         var upstream = new AtomicReference<LocationListener>();
         Origin request = (object, args) -> {
             upstream.set((LocationListener) args[args.length - 1]);
-            if (Build.VERSION.SDK_INT >= 31) upstream.get().onLocationChanged(Arrays.asList(first, second));
-            else upstream.get().onLocationChanged(first);
+            deliverGps(upstream.get(), originals);
             return null;
         };
         if (Build.VERSION.SDK_INT >= 31) {
@@ -144,13 +164,24 @@ public class ModuleEntryTest {
                     String.class, long.class, float.class, LocationListener.class);
             framework.dispatch(updates, manager, request, GPS, 1_000L, 0f, receiver);
         }
-        assertBatch(Build.VERSION.SDK_INT >= 31 ? Arrays.asList(first, second) : Collections.singletonList(first), received);
+        assertBatch(originals, received);
 
         Location tick = timed.poll(4, TimeUnit.SECONDS);
         assertNotNull("Expected a route fix without an upstream callback", tick);
         assertEquals(GPS, tick.getProvider());
         assertEquals(20, tick.getLongitude(), .000001);
         assertTrue(tick.getLatitude() > 10);
+
+        received.clear();
+        app.allowFine = false;
+        deliverGps(upstream.get(), originals);
+        assertOriginals(originals, received);
+
+        received.clear();
+        app.allowFine = true;
+        clear();
+        deliverGps(upstream.get(), originals);
+        assertOriginals(originals, received);
 
         Method remove = LocationManager.class.getMethod("removeUpdates", LocationListener.class);
         framework.dispatch(remove, manager, (object, args) -> {
@@ -159,6 +190,11 @@ public class ModuleEntryTest {
         }, receiver);
         timed.clear();
         assertNull(timed.poll(1500, TimeUnit.MILLISECONDS));
+    }
+
+    private static void deliverGps(LocationListener listener, List<Location> fixes) {
+        if (Build.VERSION.SDK_INT >= 31) listener.onLocationChanged(fixes);
+        else listener.onLocationChanged(fixes.get(0));
     }
 
     @android.annotation.TargetApi(31)
@@ -196,11 +232,24 @@ public class ModuleEntryTest {
     @Test public void fusedLastAndBatchedCallbackRespectPublishedTarget() throws Throwable {
         try (ActivityScenario<Editor> screen = ActivityScenario.launch(Editor.class)) {
             screen.onActivity(activity -> assertFineLocationAllowed());
-            Location first = fix("fused", start + 1_000, 1_000_000_000L);
+            Location first = fix("fused", start - 1_000, 1_000_000_000L);
             Location second = fix("fused", start + 2_000, 2_000_000_000L);
             var batch = LocationResult.create(Arrays.asList(first, second));
             assertFusedDelivery(TARGET, true, batch);
             assertFusedDelivery(OTHER, false, batch);
+        }
+    }
+
+    @Test public void fusedFactoryReturnsOriginalClientWhenHookRegistrationFails() throws Throwable {
+        for (Throwable failure : List.of(new HookFailedError("rejected"), new IllegalStateException("rejected"),
+                new NoClassDefFoundError("unavailable"))) {
+            var framework = load(TARGET, true);
+            framework.fusedClientHookFailure = failure;
+            Method factory = LocationServices.class.getMethod("getFusedLocationProviderClient", Context.class);
+            Object client = LocationServices.getFusedLocationProviderClient(context);
+            assertSame(client, framework.dispatch(factory, null, (receiver, args) -> client, context));
+            assertSame(client, framework.dispatch(factory, null, (receiver, args) -> client, context));
+            assertEquals(1, framework.rejectedClientHooks);
         }
     }
 
@@ -225,10 +274,11 @@ public class ModuleEntryTest {
         var request = new com.google.android.gms.location.LocationRequest.Builder(1_000).build();
         Method updates = client.getClass().getMethod("requestLocationUpdates",
                 com.google.android.gms.location.LocationRequest.class, Executor.class, LocationCallback.class);
-        framework.dispatch(updates, client, (receiver, args) -> {
+        Origin subscribe = (receiver, args) -> {
             upstream.set((LocationCallback) args[2]);
             return Tasks.forResult(null);
-        }, request, DIRECT, callback);
+        };
+        framework.dispatch(updates, client, subscribe, request, DIRECT, callback);
         LocationCallback registered = upstream.get();
         Method deliver = registered.getClass().getMethod("onLocationResult", LocationResult.class);
         Origin delivery = (receiver, args) -> {
@@ -241,6 +291,22 @@ public class ModuleEntryTest {
         if (mapped) assertBatch(batch.getLocations(), result.getLocations());
         else assertSame(batch, result);
 
+        if (mapped) {
+            clear();
+            framework.dispatch(deliver, registered, delivery, batch);
+            assertSame(batch, delivered.get());
+            publishRoute();
+
+            var coarse = new com.google.android.gms.location.LocationRequest.Builder(request)
+                    .setGranularity(Granularity.GRANULARITY_COARSE).build();
+            framework.dispatch(updates, client, subscribe, coarse, DIRECT, callback);
+            framework.dispatch(deliver, registered, delivery, batch);
+            assertSame(batch, delivered.get());
+            framework.dispatch(updates, client, subscribe, request, DIRECT, callback);
+            framework.dispatch(deliver, registered, delivery, batch);
+            assertBatch(batch.getLocations(), delivered.get().getLocations());
+        }
+
         Method remove = client.getClass().getMethod("removeLocationUpdates", LocationCallback.class);
         framework.dispatch(remove, client, (receiver, args) -> {
             assertSame(registered, args[0]);
@@ -252,7 +318,7 @@ public class ModuleEntryTest {
 
     private void assertRouteLast(Location fix) {
         assertNotNull(fix);
-        var expected = route.sample((fix.getTime() - start) / 1_000.0).point();
+        var expected = route.sample(Math.max(0, fix.getTime() - start) / 1_000.0).point();
         assertEquals(expected.lat(), fix.getLatitude(), 1e-9);
         assertEquals(expected.lon(), fix.getLongitude(), 1e-9);
     }
@@ -262,10 +328,17 @@ public class ModuleEntryTest {
         for (int i = 0; i < input.size(); i++) {
             Location original = input.get(i);
             Location fix = delivered.get(i);
+            assertNotSame(original, fix);
+            assertEquals(55, original.getLatitude(), 0);
             assertEquals(original.getTime(), fix.getTime());
             assertEquals(original.getElapsedRealtimeNanos(), fix.getElapsedRealtimeNanos());
             assertRouteLast(fix);
         }
+    }
+
+    private static void assertOriginals(List<Location> input, List<Location> delivered) {
+        assertEquals(input.size(), delivered.size());
+        for (int i = 0; i < input.size(); i++) assertSame(input.get(i), delivered.get(i));
     }
 
     private void assertFineLocationAllowed() {
@@ -294,8 +367,16 @@ public class ModuleEntryTest {
     }
 
     private static final class TrackerApplication extends Application {
+        volatile boolean allowFine = true;
+
         void attach(Context context) { attachBaseContext(context); }
         @Override public String getPackageName() { return TARGET; }
+        @Override public int checkSelfPermission(String permission) {
+            if (!allowFine && Manifest.permission.ACCESS_FINE_LOCATION.equals(permission)) {
+                return PackageManager.PERMISSION_DENIED;
+            }
+            return super.checkSelfPermission(permission);
+        }
     }
 
     private record Ready(String pkg, boolean first, ClassLoader loader) implements PackageReadyParam {
@@ -314,6 +395,8 @@ public class ModuleEntryTest {
     private final class Dispatcher {
         final Map<Executable, Hooker> hooks = new HashMap<>();
         int preferencesReads;
+        Throwable fusedClientHookFailure;
+        int rejectedClientHooks;
 
         XposedInterface framework() {
             return (XposedInterface) Proxy.newProxyInstance(loader, new Class<?>[]{XposedInterface.class}, (p, method, args) -> {
@@ -344,6 +427,11 @@ public class ModuleEntryTest {
                     return this;
                 }
                 @Override public HookHandle intercept(Hooker hooker) {
+                    if (fusedClientHookFailure != null && id.startsWith("xroute.fused.") && !id.equals("xroute.fused.factory")) {
+                        rejectedClientHooks++;
+                        if (fusedClientHookFailure instanceof RuntimeException error) throw error;
+                        throw (Error) fusedClientHookFailure;
+                    }
                     assertNull("Duplicate hook for " + executable, hooks.put(executable, hooker));
                     return new HookHandle() {
                         @Override public Executable getExecutable() { return executable; }

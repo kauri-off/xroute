@@ -10,6 +10,7 @@ import android.os.Process;
 import android.util.Log;
 import io.github.libxposed.api.XposedInterface.Chain;
 import io.github.libxposed.api.XposedModule;
+import io.github.libxposed.api.error.XposedFrameworkError;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
@@ -49,11 +50,15 @@ final class FusedAdapter {
                         || !Modifier.isStatic(method.getModifiers())) continue;
                 module.hook(method).setId("xroute.fused.factory").intercept(chain -> {
                     Object result = chain.proceed();
-                    if (result != null) adapter.hookClient(result.getClass());
+                    try {
+                        if (result != null) adapter.hookClient(result.getClass());
+                    } catch (RuntimeException | LinkageError | XposedFrameworkError e) {
+                        module.log(Log.WARN, "XRoute", "Не удалось подключить клиент Google Play Services", e);
+                    }
                     return result;
                 });
             }
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError | XposedFrameworkError e) {
             module.log(Log.WARN, "XRoute", "Адаптер Google Play Services недоступен", e);
         }
     }
