@@ -68,12 +68,12 @@ internal class EditorModel(application: Application) : AndroidViewModel(applicat
                 }
             }
         }
-        if (points.size < 2 ||
+        if (points.size < 3 ||
             runCatching { Route(points, 1.0, Route.Profile.LINEAR, false, true, false, false, 0) }.isFailure
         ) return false
         cancelDirections()
         edit(draft.copy(points = points, selected = points.lastIndex, waypoints = emptyList(),
-            waypointSelection = 0, closed = true))
+            waypointSelection = 0, closed = true, repeat = true))
         return true
     }
 

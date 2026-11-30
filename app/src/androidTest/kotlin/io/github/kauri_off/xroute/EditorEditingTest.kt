@@ -214,6 +214,8 @@ class EditorEditingTest {
         }
         assertEquals(expected, draft.points)
         assertTrue(draft.closed)
+        assertTrue(draft.repeat)
+        assertEquals(1000.0, draft.buildRoute().distanceMeters(), 0.0)
         assertTrue(draft.waypoints.isEmpty())
         assertEquals(expected.first(), draft.buildRoute().geometry().last())
     }
@@ -248,6 +250,7 @@ class EditorEditingTest {
         }
         assertEquals(listOf(Route.Point(55.75, 37.62), Route.Point(55.76, 37.63)), draft.points)
         assertFalse(draft.closed)
+        assertFalse(draft.repeat)
     }
 
     @Test fun freehandThinsLongStrokesIncludingBatchedSamples() {
