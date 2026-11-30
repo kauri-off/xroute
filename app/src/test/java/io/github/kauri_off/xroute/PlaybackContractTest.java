@@ -23,8 +23,19 @@ public class PlaybackContractTest {
         var next = restored.route().sample(restored.elapsedAt(changeTime)).point();
         assertEquals(previous.lat(), next.lat(), 1e-9);
         assertEquals(previous.lon(), next.lon(), 1e-9);
+        assertEquals(route.sample(original.elapsedAt(changeTime)).speedMps(),
+                restored.route().sample(restored.elapsedAt(changeTime)).speedMps(), 1e-9);
         assertEquals(750, restored.route().durationSeconds(), 0);
         assertTrue(restored.route().closed);
+    }
+
+    @Test public void rejectsReducingTheTargetBelowTheAlreadyTraveledDistance() {
+        var route = new Route(points, 2, Route.Profile.LINEAR, false, false, false, false, 55,
+                new LapSimulation.Settings(1000, 0, 0));
+        var replacement = new Route(points, 2, Route.Profile.LINEAR, false, false, false, false, 55,
+                new LapSimulation.Settings(100, 0, 0));
+        var original = new Session("org.example.tracker", 1000, route);
+        assertThrows(IllegalArgumentException.class, () -> original.updatedAt(101000, replacement));
     }
 
     @Test public void roundTripKeepsWaypointsAndCurveAcrossProcesses() throws Exception {

@@ -213,7 +213,7 @@ private fun SyncMap(model: EditorModel, map: EditorMap, state: PlaybackState) {
         map.renderPoints(draft.points.map(Route.Point::geoPoint), draft.selected)
     }
     LaunchedEffect(map, draft.points, route) {
-        map.renderLine((route?.displayGeometry() ?: draft.points).map(Route.Point::geoPoint), route != null)
+        map.renderDraft(draft, route)
         val count = draft.points.size
         val word = when {
             count % 100 in 11..14 -> "точек"

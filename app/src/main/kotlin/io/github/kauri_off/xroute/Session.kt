@@ -25,7 +25,9 @@ internal data class Session @JvmOverloads constructor(
         val start = maxOf(wallTimeMs, startMs + 1)
         val progress = route.progressAt(elapsed)
         val nextProgress = if (route.laps != null && next.laps != null) {
-            progress * route.distanceMeters() / next.distanceMeters()
+            val traveled = progress * route.distanceMeters()
+            require(traveled <= next.distanceMeters()) { "Новая дистанция меньше уже пройденной." }
+            traveled / next.distanceMeters()
         } else progress
         return Session(target, start, next, next.elapsedAtProgress(nextProgress))
     }
