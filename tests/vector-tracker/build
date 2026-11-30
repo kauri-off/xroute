@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fixture=$(dirname "$(realpath "$0")")
+output=$(realpath -m "${1:?Usage: build OUTPUT.apk}")
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Set ANDROID_HOME to the Android SDK}}
+tools=$sdk/build-tools/36.0.0
+platform=$sdk/platforms/android-36/android.jar
+build=$(mktemp -d)
+trap 'rm -rf "$build"' EXIT
+
+mkdir -p "$build/classes" "$build/dex"
+javac --release 11 -cp "$platform" -d "$build/classes" "$fixture/Tracker.java"
+"$tools/d8" --min-api 31 --lib "$platform" --output "$build/dex" \
+    "$build/classes/io/github/kauri_off/xroute/testtracker/"*.class
+"$tools/aapt2" link -I "$platform" --manifest "$fixture/AndroidManifest.xml" -o "$build/unsigned.apk"
+jar --update --file "$build/unsigned.apk" --no-manifest -C "$build/dex" classes.dex
+"$tools/zipalign" -f 4 "$build/unsigned.apk" "$build/aligned.apk"
+
+keytool -genkeypair -keystore "$build/test.p12" -storepass android -alias fixture \
+    -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=XRoute GPS fixture' >/dev/null 2>&1
+"$tools/apksigner" sign --ks "$build/test.p12" --ks-pass pass:android --out "$output" "$build/aligned.apk"
