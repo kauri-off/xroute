@@ -38,7 +38,7 @@ internal fun EditorScreen(model: EditorModel, map: EditorMap, expanded: Boolean)
     MaterialTheme(colorScheme = palette) {
         Surface(modifier = Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 10.dp)) {
-                if (maxWidth >= 420.dp && maxHeight < 360.dp) {
+                if (maxWidth >= 300.dp && maxWidth > maxHeight && maxHeight < 360.dp) {
                     Row(Modifier.fillMaxSize().padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AndroidView(factory = { map.view }, modifier = Modifier.weight(3f).fillMaxHeight())
@@ -48,8 +48,9 @@ internal fun EditorScreen(model: EditorModel, map: EditorMap, expanded: Boolean)
                         }
                     }
                 } else {
-                    val shortcutsHeight = maxHeight * .32f
-                    val playbackHeight = maxHeight * .45f
+                    val controlsHeight = (maxHeight - 64.dp).coerceAtLeast(0.dp)
+                    val shortcutsHeight = minOf(maxHeight * .32f, controlsHeight * .42f)
+                    val playbackHeight = minOf(maxHeight * .45f, controlsHeight - shortcutsHeight)
                     Column(Modifier.fillMaxSize().padding(vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         EditorShortcuts(model.draft.selected, expanded,
