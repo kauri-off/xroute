@@ -168,6 +168,21 @@ public class RouteTest {
         }
     }
 
+    @Test public void preservesCornersInTheDisplayedPartialLap() {
+        var corner = new Route.Point(.0002, 0);
+        var points = List.of(new Route.Point(0, 0), corner, new Route.Point(.0002, 1));
+        var route = repeat(points, 100_000, 0, 0, 42);
+        assertEquals(corner, route.displayGeometry().get(1));
+        assertEquals(route.sample(route.durationSeconds()).point(), route.displayGeometry().get(2));
+    }
+
+    @Test public void largeGpsSpreadDriftsGraduallyAlongStraightSections() {
+        var route = repeat(loopPoints(), 1000, 0, 50, 42);
+        for (int t = 1; t < 50; t++) {
+            assertTrue(route.sample(t).point().lon() > route.sample(t - 1).point().lon());
+        }
+    }
+
     private static List<Route.Point> loopPoints() {
         return List.of(new Route.Point(0, 0), new Route.Point(0, .001),
                 new Route.Point(.001, .001), new Route.Point(.001, 0));

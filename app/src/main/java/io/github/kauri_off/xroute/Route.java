@@ -113,7 +113,15 @@ public final class Route {
     public double lapMeters() { return cumulative[cumulative.length - 1]; }
 
     public List<Point> displayGeometry() {
-        if (laps == null || laps.gpsMeters() == 0 && laps.meters() >= lapMeters()) return geometry;
+        if (laps == null) return geometry;
+        if (laps.gpsMeters() == 0) {
+            if (laps.meters() >= lapMeters()) return geometry;
+            int endpoint = Arrays.binarySearch(cumulative, laps.meters());
+            if (endpoint >= 0) return geometry.subList(0, endpoint + 1);
+            var trace = new ArrayList<>(geometry.subList(0, -endpoint - 1));
+            trace.add(pointAtDistance(laps.meters(), 0).point());
+            return trace;
+        }
         double shown = min(distanceMeters(), lapMeters() * 5);
         int steps = (int) max(1, min(2500, ceil(shown / 2)));
         var trace = new ArrayList<Point>(steps + 1);

@@ -13,36 +13,51 @@ final class LapSimulation {
         }
     }
 
-    final Settings settings;
-    private final double pacePhase, detailPhase, northPhase, eastPhase;
-    private final double paceFrequency, detailFrequency;
+    private record PaceWave(double frequency, double end, double swing) {
+        static PaceWave create(double distance, double wavelength, double swing) {
+            double period = min(distance, wavelength);
+            return new PaceWave(2 * PI / period, floor(distance / period) * period, swing);
+        }
+
+        double offset(double distance) {
+            return distance >= end ? 0 : swing * (1 - cos(frequency * distance)) / frequency;
+        }
+
+        double rateDelta(double distance) {
+            return distance >= end ? 0 : swing * sin(frequency * distance);
+        }
+    }
+
+    private final Settings settings;
+    private final double northPhase, eastPhase;
+    private final PaceWave pace, detail;
 
     LapSimulation(Settings settings, long seed) {
         this.settings = settings;
         var random = new Random(seed);
-        pacePhase = random.nextDouble() * 2 * PI;
-        detailPhase = random.nextDouble() * 2 * PI;
+        double swing = settings.pacePercent / 100;
+        pace = PaceWave.create(settings.meters, 21 + 6 * random.nextDouble(),
+                random.nextBoolean() ? .7 * swing : -.7 * swing);
+        detail = PaceWave.create(settings.meters, 6 + 2 * random.nextDouble(),
+                random.nextBoolean() ? .3 * swing : -.3 * swing);
         northPhase = random.nextDouble() * 2 * PI;
         eastPhase = random.nextDouble() * 2 * PI;
-        paceFrequency = 2 * PI * max(1, round(settings.meters / 24));
-        detailFrequency = 2 * PI * max(2, round(settings.meters / 7));
     }
 
     double progress(double fraction) {
-        return fraction + settings.pacePercent / 100 * (
-                .7 * (sin(paceFrequency * fraction + pacePhase) - sin(pacePhase)) / paceFrequency
-                + .3 * (sin(detailFrequency * fraction + detailPhase) - sin(detailPhase)) / detailFrequency);
+        double distance = fraction * settings.meters;
+        return fraction + (pace.offset(distance) + detail.offset(distance)) / settings.meters;
     }
 
     double rate(double fraction) {
-        return 1 + settings.pacePercent / 100 * (.7 * cos(paceFrequency * fraction + pacePhase)
-                + .3 * cos(detailFrequency * fraction + detailPhase));
+        double distance = fraction * settings.meters;
+        return 1 + pace.rateDelta(distance) + detail.rateDelta(distance);
     }
 
     Route.Point observed(Route.Point point, double distance) {
         if (settings.gpsMeters == 0) return point;
-        double north = sin(distance / 8.1 + northPhase);
-        double east = sin(distance / 13.7 + eastPhase);
+        double north = sin(distance / max(8.1, settings.gpsMeters * 2) + northPhase);
+        double east = sin(distance / max(13.7, settings.gpsMeters * 3) + eastPhase);
         return Route.advance(point, atan2(east, north), settings.gpsMeters * hypot(north, east)
                 / (sqrt(2) * Route.RADIUS));
     }
