@@ -451,20 +451,25 @@ final class AndroidLocationAdapter {
 
         ListenerBridge(ListenerGroup group) { this.group = group; }
 
-        private Location map(Location original, PlaybackSource playback, GpsFilter filter) {
+        private Location map(Location original, PlaybackSource playback, GpsFilter filter, PlaybackDelivery delivery) {
             if (filter == null || original == null || !GPS.equals(original.getProvider())) return original;
-            Location sample = playback.sample(GPS, original.getTime(), original.getElapsedRealtimeNanos());
-            Location candidate = sample != null && group.preciseAccess.getAsBoolean() ? sample : original;
+            var sample = playback.sampleForDelivery(GPS, original.getTime(), original.getElapsedRealtimeNanos());
+            var replacement = sample != null && group.preciseAccess.getAsBoolean() ? sample : null;
+            Location candidate = replacement == null ? original : replacement.location();
             var pulse = group.pulse;
-            if (candidate != original && pulse != null) {
-                return filter.acceptTimed(candidate, pulse.interval, false) ? candidate : null;
-            }
-            return filter.accept(candidate, candidate != original) ? candidate : null;
+            boolean accepted = candidate != original && pulse != null
+                    ? filter.acceptTimed(candidate, pulse.interval, false)
+                    : filter.accept(candidate, candidate != original);
+            return accepted ? delivery.accept(original, replacement) : null;
         }
 
         @Override public void onLocationChanged(Location original) {
-            Location candidate = map(original, group.source, filter);
-            if (candidate != null || original == null) group.listener.onLocationChanged(candidate);
+            var delivery = new PlaybackDelivery();
+            Location candidate = map(original, group.source, filter, delivery);
+            if (candidate != null || original == null) {
+                group.listener.onLocationChanged(candidate);
+                delivery.confirm(group.source);
+            }
         }
 
         @TargetApi(Build.VERSION_CODES.S)
@@ -475,15 +480,19 @@ final class AndroidLocationAdapter {
                 return;
             }
             PlaybackSource playback = group.source.snapshot();
+            var delivery = new PlaybackDelivery();
             var locations = new ArrayList<Location>(originals.size());
             boolean changed = false;
             for (Location original : originals) {
-                Location candidate = map(original, playback, filter);
+                Location candidate = map(original, playback, filter, delivery);
                 if (candidate != null || original == null) locations.add(candidate);
                 changed |= candidate != original;
             }
             if (!changed) group.listener.onLocationChanged(originals);
-            else if (!locations.isEmpty()) group.listener.onLocationChanged(locations);
+            else if (!locations.isEmpty()) {
+                group.listener.onLocationChanged(locations);
+                delivery.confirm(group.source);
+            }
         }
 
         @Override public void onProviderEnabled(String provider) { group.listener.onProviderEnabled(provider); }

@@ -4,8 +4,11 @@ import android.Manifest;
 import android.app.AppComponentFactory;
 import android.app.AppOpsManager;
 import android.app.Application;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -14,8 +17,11 @@ import android.location.LocationListener;
 import android.location.LocationManager;
 import android.location.LocationRequest;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.os.Handler;
 import android.os.Process;
+import android.os.ResultReceiver;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -100,13 +106,34 @@ public class ModuleEntryTest {
         var session = new Session(TARGET, start, route, offset);
         assertTrue(preferences.edit().putString(Session.KEY, session.encode()).commit());
         var source = new SessionPlayback(TARGET, preferences, error -> fail(error.toString()));
-        Location fix = source.snapshot().sample(GPS, start - 1_000, 1_000_000_000L);
+        var snapshot = source.snapshot();
+        var queued = snapshot.sampleForDelivery(GPS, start - 1_000, 1_000_000_000L);
+        Location fix = queued.location();
         assertNotNull(fix);
         var expected = route.sample(offset).point();
         assertEquals(expected.lat(), fix.getLatitude(), 1e-9);
         assertEquals(expected.lon(), fix.getLongitude(), 1e-9);
         assertEquals(start - 1_000, fix.getTime());
         assertEquals(1_000_000_000L, fix.getElapsedRealtimeNanos());
+        fix.setTime(start + 10_000);
+        source.delivered(queued);
+        var receipt = source.lastDelivery(start);
+        assertEquals(start, receipt.fixWallTimeMs());
+        assertEquals(expected, receipt.fix(session).point());
+
+        var updated = session.updatedAt(start + 2_000, route);
+        assertTrue(preferences.edit().putString(Session.KEY, updated.encode()).commit());
+        var late = snapshot.sampleForDelivery(GPS, start + 3_000, 2_000_000_000L);
+        assertEquals(start, late.sessionStartMs());
+        assertNull(source.lastDelivery(start));
+        var current = source.sampleForDelivery(GPS, start + 3_000, 2_000_000_000L);
+        assertEquals(updated.startMs(), current.sessionStartMs());
+        source.delivered(current);
+        var newReceipt = source.lastDelivery(updated.startMs());
+        assertNotNull(newReceipt);
+        source.delivered(late);
+        assertSame(newReceipt, source.lastDelivery(updated.startMs()));
+        assertNull(source.lastDelivery(start));
     }
 
     @Test public void androidLastAndListenerDeliveryUseRuntimeSignatures() throws Throwable {
@@ -121,12 +148,7 @@ public class ModuleEntryTest {
         assertEquals(1, framework.preferencesReads);
         var manager = context.getSystemService(LocationManager.class);
         assertNotNull(manager);
-        var app = new TrackerApplication();
-        Method attach = ContextWrapper.class.getDeclaredMethod("attachBaseContext", Context.class);
-        framework.dispatch(attach, app, (receiver, args) -> {
-            ((TrackerApplication) receiver).attach((Context) args[0]);
-            return null;
-        }, context);
+        var app = attachTracker(framework, TARGET);
 
         Location first = fix(GPS, start - 1_000, 1_000_000_000L);
         Location second = fix(GPS, start + 2_000, 2_000_000_000L);
@@ -148,7 +170,10 @@ public class ModuleEntryTest {
         var upstream = new AtomicReference<LocationListener>();
         Origin request = (object, args) -> {
             upstream.set((LocationListener) args[args.length - 1]);
+            assertNull(app.receipt(start));
             deliverGps(upstream.get(), originals);
+            assertEquals(Math.max(start, originals.get(originals.size() - 1).getTime()),
+                    app.receipt(start).fixWallTimeMs());
             return null;
         };
         if (Build.VERSION.SDK_INT >= 31) {
@@ -255,6 +280,7 @@ public class ModuleEntryTest {
 
     private void assertFusedDelivery(String pkg, boolean mapped, LocationResult batch) throws Throwable {
         var framework = load(pkg, true);
+        var app = attachTracker(framework, pkg);
         Method factory = LocationServices.class.getMethod("getFusedLocationProviderClient", Context.class);
         Object client = framework.dispatch(factory, null,
                 (receiver, args) -> LocationServices.getFusedLocationProviderClient((Context) args[0]), context);
@@ -265,6 +291,7 @@ public class ModuleEntryTest {
         Location lastFix = (Location) ((Task<?>) task).getResult();
         if (mapped) assertRouteLast(lastFix);
         else assertSame(original, lastFix);
+        assertNull(app.receipt(start));
 
         var delivered = new AtomicReference<LocationResult>();
         var callback = new LocationCallback() {
@@ -285,16 +312,26 @@ public class ModuleEntryTest {
             ((LocationCallback) receiver).onLocationResult((LocationResult) args[0]);
             return null;
         };
+        var callbackError = new IllegalStateException("Callback failed");
+        assertSame(callbackError, assertThrows(IllegalStateException.class,
+                () -> framework.dispatch(deliver, registered, (receiver, args) -> { throw callbackError; }, batch)));
+        assertNull(app.receipt(start));
         framework.dispatch(deliver, registered, delivery, batch);
         LocationResult result = delivered.get();
         assertNotNull(result);
-        if (mapped) assertBatch(batch.getLocations(), result.getLocations());
-        else assertSame(batch, result);
+        if (mapped) {
+            assertBatch(batch.getLocations(), result.getLocations());
+            assertEquals(original.getTime(), app.receipt(start).fixWallTimeMs());
+        } else {
+            assertSame(batch, result);
+            assertNull(app.receipt(start));
+        }
 
         if (mapped) {
             clear();
             framework.dispatch(deliver, registered, delivery, batch);
             assertSame(batch, delivered.get());
+            assertNull(app.receipt(start));
             publishRoute();
 
             var coarse = new com.google.android.gms.location.LocationRequest.Builder(request)
@@ -302,9 +339,21 @@ public class ModuleEntryTest {
             framework.dispatch(updates, client, subscribe, coarse, DIRECT, callback);
             framework.dispatch(deliver, registered, delivery, batch);
             assertSame(batch, delivered.get());
+            assertNull(app.receipt(start));
             framework.dispatch(updates, client, subscribe, request, DIRECT, callback);
             framework.dispatch(deliver, registered, delivery, batch);
             assertBatch(batch.getLocations(), delivered.get().getLocations());
+
+            var distance = new com.google.android.gms.location.LocationRequest.Builder(request)
+                    .setMinUpdateDistanceMeters(60).build();
+            framework.dispatch(updates, client, subscribe, distance, DIRECT, callback);
+            framework.dispatch(deliver, registered, delivery, batch);
+            assertEquals(1, delivered.get().getLocations().size());
+            assertEquals(start, app.receipt(start).fixWallTimeMs());
+            delivered.set(null);
+            framework.dispatch(deliver, registered, delivery, LocationResult.create(List.of(original)));
+            assertNull(delivered.get());
+            assertEquals(start, app.receipt(start).fixWallTimeMs());
         }
 
         Method remove = client.getClass().getMethod("removeLocationUpdates", LocationCallback.class);
@@ -314,6 +363,50 @@ public class ModuleEntryTest {
         }, callback);
         framework.dispatch(deliver, registered, delivery, batch);
         assertSame(batch, delivered.get());
+    }
+
+    @Test public void fusedListenerConfirmsQueuedFixForThePublicationItSamples() throws Throwable {
+        try (ActivityScenario<Editor> screen = ActivityScenario.launch(Editor.class)) {
+            screen.onActivity(activity -> assertFineLocationAllowed());
+            var framework = load(TARGET, true);
+            var app = attachTracker(framework, TARGET);
+            Method factory = LocationServices.class.getMethod("getFusedLocationProviderClient", Context.class);
+            Object client = framework.dispatch(factory, null,
+                    (receiver, args) -> LocationServices.getFusedLocationProviderClient((Context) args[0]), context);
+            var received = new AtomicReference<Location>();
+            var listener = new com.google.android.gms.location.LocationListener() {
+                @Override public void onLocationChanged(Location location) { received.set(location); }
+            };
+            Method updates = client.getClass().getMethod("requestLocationUpdates",
+                    com.google.android.gms.location.LocationRequest.class, Executor.class,
+                    com.google.android.gms.location.LocationListener.class);
+            var request = new com.google.android.gms.location.LocationRequest.Builder(1_000).build();
+            framework.dispatch(updates, client, (receiver, args) -> Tasks.forResult(null), request, DIRECT, listener);
+            Method deliver = listener.getClass().getMethod("onLocationChanged", Location.class);
+            Location queued = fix("fused", start - 1_000, 1_000_000_000L);
+            var updated = new Session(TARGET, start + 1, route, 30);
+            framework.dispatch(deliver, listener, (receiver, args) -> {
+                listener.onLocationChanged((Location) args[0]);
+                assertNull(app.receipt(start));
+                assertTrue(preferences.edit().putString(Session.KEY, updated.encode()).commit());
+                return null;
+            }, queued);
+            assertRouteLast(received.get());
+            assertNull(app.receipt(start));
+            assertNull(app.receipt(updated.startMs()));
+
+            framework.dispatch(deliver, listener, (receiver, args) -> {
+                listener.onLocationChanged((Location) args[0]);
+                return null;
+            }, queued);
+            assertEquals(queued.getTime(), received.get().getTime());
+            assertEquals(queued.getElapsedRealtimeNanos(), received.get().getElapsedRealtimeNanos());
+            var receipt = app.receipt(updated.startMs());
+            assertNotNull(receipt);
+            assertEquals(updated.startMs(), receipt.fixWallTimeMs());
+            assertEquals(received.get().getLatitude(), receipt.fix(updated).point().lat(), 1e-9);
+            assertEquals(received.get().getLongitude(), receipt.fix(updated).point().lon(), 1e-9);
+        }
     }
 
     private void assertRouteLast(Location fix) {
@@ -357,6 +450,16 @@ public class ModuleEntryTest {
         return dispatcher;
     }
 
+    private TrackerApplication attachTracker(Dispatcher framework, String pkg) throws Throwable {
+        var app = new TrackerApplication(pkg);
+        Method attach = ContextWrapper.class.getDeclaredMethod("attachBaseContext", Context.class);
+        framework.dispatch(attach, app, (receiver, args) -> {
+            ((TrackerApplication) receiver).attach((Context) args[0]);
+            return null;
+        }, context);
+        return app;
+    }
+
     private static Location fix(String provider, long time, long elapsed) {
         Location fix = new Location(provider);
         fix.setLatitude(55);
@@ -367,10 +470,39 @@ public class ModuleEntryTest {
     }
 
     private static final class TrackerApplication extends Application {
+        private final String pkg;
+        private BroadcastReceiver probe;
         volatile boolean allowFine = true;
 
+        TrackerApplication(String pkg) { this.pkg = pkg; }
+
         void attach(Context context) { attachBaseContext(context); }
-        @Override public String getPackageName() { return TARGET; }
+        @Override public String getPackageName() { return pkg; }
+
+        @Override public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter,
+                String permission, Handler scheduler) {
+            probe = receiver;
+            return null;
+        }
+
+        @Override public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter,
+                String permission, Handler scheduler, int flags) {
+            probe = receiver;
+            return null;
+        }
+
+        DeliveryReceipt receipt(long sessionStartMs) {
+            var captured = new AtomicReference<DeliveryReceipt>();
+            var reply = new ResultReceiver(null) {
+                @Override protected void onReceiveResult(int result, Bundle data) {
+                    assertEquals(1, result);
+                    captured.set(new DeliveryReceipt(data.getLong("fix"), data.getLong("elapsed")));
+                }
+            };
+            probe.onReceive(this, new Intent().putExtra("session", sessionStartMs).putExtra("reply", reply));
+            return captured.get();
+        }
+
         @Override public int checkSelfPermission(String permission) {
             if (!allowFine && Manifest.permission.ACCESS_FINE_LOCATION.equals(permission)) {
                 return PackageManager.PERMISSION_DENIED;

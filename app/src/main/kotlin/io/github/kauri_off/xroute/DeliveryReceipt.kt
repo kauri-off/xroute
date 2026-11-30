@@ -9,7 +9,7 @@ internal data class DeliveryReceipt(val fixWallTimeMs: Long, val deliveredElapse
 
     fun text(): String {
         val seconds = (SystemClock.elapsedRealtime() - deliveredElapsedMs).coerceAtLeast(0) / 1000
-        return "GPS-подписчик получил точку по таймеру · $seconds с назад"
+        return "Точка маршрута передана подписчику · $seconds с назад"
     }
 
     fun fix(session: Session?): Route.Fix? =

@@ -66,10 +66,11 @@ public class FusedAdapterSdkTest {
     @Test public void switchesDistanceFilteringFromDeviceToRouteAndBack() throws Exception {
         var results = new FusedAdapterResults(LocationResult.class);
         var delivery = new FusedAdapterResults.Delivery(60);
+        var accepted = new PlaybackDelivery();
         Location initial = fix("fused", 55, 500, 500000000);
         Location nearby = fix("fused", 55.0001, 600, 600000000);
         LocationResult before = (LocationResult) results.map(LocationResult.create(Arrays.asList(initial, nearby)),
-                original -> delivery.map(original, null));
+                original -> delivery.map(original, null, accepted));
         assertNotNull(before);
         assertEquals(Arrays.asList(initial), before.getLocations());
 
@@ -82,7 +83,7 @@ public class FusedAdapterSdkTest {
             return fix(provider, latitude, time, elapsed);
         };
 
-        LocationResult playback = (LocationResult) results.map(real, original -> delivery.map(original, route));
+        LocationResult playback = (LocationResult) results.map(real, original -> delivery.map(original, route, accepted));
         assertNotNull(playback);
         assertEquals(2, playback.getLocations().size());
         assertEquals(1000L, playback.getLocations().get(0).getTime());
@@ -94,10 +95,11 @@ public class FusedAdapterSdkTest {
         Location fourth = fix("fused", 55, 4000, 4000000000L);
         Location fifth = fix("fused", 55.001, 5000, 5000000000L);
         LocationResult originals = LocationResult.create(Arrays.asList(fourth, fifth));
-        LocationResult live = (LocationResult) results.map(originals, original -> delivery.map(original, null));
+        LocationResult live = (LocationResult) results.map(originals, original -> delivery.map(original, null, accepted));
         assertNotNull(live);
         assertEquals(Arrays.asList(fifth), live.getLocations());
-        assertNull(results.map(LocationResult.create(Arrays.asList(fifth)), original -> delivery.map(original, null)));
+        assertNull(results.map(LocationResult.create(Arrays.asList(fifth)),
+                original -> delivery.map(original, null, accepted)));
     }
 
     private static Object failMapping() {
