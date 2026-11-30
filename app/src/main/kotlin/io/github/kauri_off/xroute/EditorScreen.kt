@@ -120,11 +120,18 @@ private fun EditorControls(model: EditorModel, state: PlaybackState, modifier: M
         }
         HorizontalDivider()
         state.session?.let { session ->
-            val elapsed = (state.nowMs - session.startMs) / 1000.0
+            val elapsed = session.elapsedAt(state.nowMs)
             val progress = (elapsed / session.route.durationSeconds()).toFloat().coerceIn(0f, 1f)
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().testTag("playback-progress"))
         }
         Text(state.sessionText(), style = MaterialTheme.typography.bodySmall)
+        if (state.canApply()) {
+            OutlinedButton(
+                onClick = { model.route?.let(model.controller::apply) },
+                enabled = ready,
+                modifier = Modifier.fillMaxWidth().testTag("playback-apply"),
+            ) { Text("Применить правки") }
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             TextButton(enabled = ready, onClick = {
                 model.previewProgress = 0f

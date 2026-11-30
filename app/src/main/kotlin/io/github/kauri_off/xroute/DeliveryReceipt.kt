@@ -13,7 +13,7 @@ internal data class DeliveryReceipt(val fixWallTimeMs: Long, val deliveredElapse
     }
 
     fun fix(session: Session?): Route.Fix? =
-        session?.let { it.route.sample((fixWallTimeMs - it.startMs) / 1000.0) }
+        session?.let { it.route.sample(it.elapsedAt(fixWallTimeMs)) }
 
     companion object {
         const val MAX_AGE_MS = 10_000L
