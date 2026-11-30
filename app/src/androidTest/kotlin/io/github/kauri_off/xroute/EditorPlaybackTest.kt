@@ -2,9 +2,12 @@ package io.github.kauri_off.xroute
 
 import android.content.Context
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
@@ -19,7 +22,7 @@ import org.junit.runner.RunWith
 class EditorPlaybackTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun publishesEditedDraftThenStopsThroughServiceBinder() {
+    @Test fun publishesEditedDraftThenStopsInFullscreenThroughServiceBinder() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val framework = TestFramework()
         framework.bind(context)
@@ -39,7 +42,10 @@ class EditorPlaybackTest {
                 val fix = checkNotNull(source.sample("gps", session.startMs + 1000, 1000000000L))
                 assertTrue(fix.latitude > session.route.points.first().lat())
                 assertNull(other.sample("gps"))
+                compose.onNodeWithText("Настройки").performClick()
                 compose.onNodeWithText("Скорость, км/ч").performTextReplacement("10")
+                compose.onNodeWithText("Закрыть").performScrollTo().performClick()
+                screen.clickMapControl("На весь экран")
                 clickWhenEnabled("playback-apply")
                 compose.waitUntil(5000) { framework.published()?.let { Session.decode(it).startMs > session.startMs } == true }
                 val updated = Session.decode(checkNotNull(framework.published()))
@@ -49,6 +55,10 @@ class EditorPlaybackTest {
                 val newPosition = updated.route.sample(updated.offsetSeconds).point()
                 assertEquals(oldPosition.lat(), newPosition.lat(), 0.00000001)
                 assertEquals(oldPosition.lon(), newPosition.lon(), 0.00000001)
+                compose.onNodeWithTag("playback-progress").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("Доставка точек трекеру не подтверждена", substring = true)
+                    .performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("playback-stop").performScrollTo().assertIsDisplayed()
                 screen.recreate()
                 compose.waitUntil(5000) {
                     runCatching {
@@ -57,10 +67,21 @@ class EditorPlaybackTest {
                         info.current in 0f..1f
                     }.getOrDefault(false)
                 }
+                clickWhenEnabled("playback-start")
+                compose.waitUntil(5000) { framework.published()?.let { Session.decode(it).startMs > updated.startMs } == true }
+                val restarted = Session.decode(checkNotNull(framework.published()))
+                assertEquals(0.0, restarted.offsetSeconds, 0.0)
+                assertEquals(10 / 3.6, restarted.route.meanMps, 0.000001)
                 clickWhenEnabled("playback-stop")
                 compose.waitUntil(5000) { framework.published() == null }
                 assertNull(source.sample("gps"))
+                compose.waitUntil(5000) {
+                    runCatching { compose.onNodeWithText("Старт").assertIsEnabled() }.isSuccess
+                }
+                compose.onNodeWithTag("playback-progress").assertDoesNotExist()
+                compose.onNodeWithTag("playback-apply").assertDoesNotExist()
             }
+            assertEquals("10", draft.getString("speed", null))
         } finally {
             draft.edit().clear().commit()
         }
@@ -71,6 +92,6 @@ class EditorPlaybackTest {
         compose.waitUntil(10000) {
             runCatching { !button.fetchSemanticsNode().config.contains(SemanticsProperties.Disabled) }.getOrDefault(false)
         }
-        button.performClick()
+        button.performScrollTo().performClick()
     }
 }
